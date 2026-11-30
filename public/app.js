@@ -117,7 +117,7 @@
   ui.volumeLabel=$('volumeLabel');ui.volumeLabel.textContent=ui.volume.value+'%';
   ui.volume.addEventListener('input',()=>{audio.volume=+ui.volume.value/100;audio.muted=false;settings.write('volume',+ui.volume.value);ui.volumeLabel.textContent=ui.volume.value+'%';paint(ui.volume);syncMute();});
   ui.mute.addEventListener('click',()=>{audio.muted=!audio.muted;syncMute();});
-  function syncMute(){const muted=audio.muted||audio.volume===0;ui.volumeIcon.hidden=muted;ui.mutedIcon.hidden=!muted;ui.mute.setAttribute('aria-label',muted?'Unmute':'Mute');}
+  function syncMute(){const muted=audio.muted||audio.volume===0;ui.volume.value=muted?0:Math.round(audio.volume*100);ui.volumeLabel.textContent=ui.volume.value+'%';paint(ui.volume);ui.volumeIcon.toggleAttribute('hidden',muted);ui.mutedIcon.toggleAttribute('hidden',!muted);ui.mute.setAttribute('aria-label',muted?'Unmute':'Mute');}
   function renderList(){
     const q=ui.search.value.toLowerCase().trim();ui.songs.textContent='';
     let visible=0;
