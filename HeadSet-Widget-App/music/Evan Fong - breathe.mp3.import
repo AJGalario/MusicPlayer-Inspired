@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://tefkwc2alxph"
+path="res://.godot/imported/Evan Fong - breathe.mp3-fbf1e893fd830155e8d89ae97ed5a827.mp3str"
+
+[deps]
+
+source_file="res://MusicPlayer-Inspired/HeadSet-Widget-App/music/Evan Fong - breathe.mp3"
+dest_files=["res://.godot/imported/Evan Fong - breathe.mp3-fbf1e893fd830155e8d89ae97ed5a827.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4
