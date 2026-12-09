@@ -208,9 +208,8 @@
     const ratio=bufferRatio();
     if(ratio==null||ratio>=0.995||audio.readyState>=4)clearBusy('song');
   });
-  audio.addEventListener('error',()=>clearBusy('song'));
   audio.addEventListener('timeupdate',()=>{if(!seeking&&audio.duration>0&&Number.isFinite(audio.duration)){ui.seek.value=Math.round(audio.currentTime/audio.duration*1000);paint(ui.seek);}ui.elapsed.textContent=fmt(audio.currentTime);ui.duration.textContent=fmt(audio.duration);if('mediaSession' in navigator&&navigator.mediaSession.setPositionState&&Number.isFinite(audio.duration)&&audio.duration>0){try{navigator.mediaSession.setPositionState({duration:audio.duration,position:audio.currentTime,playbackRate:audio.playbackRate});}catch{}}});
-  audio.addEventListener('error',()=>{if(audio.src)toast('This audio format could not be played');});
+  audio.addEventListener('error',()=>{clearBusy('song');if(audio.src)toast('This audio format could not be played');});
   ui.seek.addEventListener('input',()=>{seeking=true;paint(ui.seek);if(audio.duration>0)ui.elapsed.textContent=fmt(+ui.seek.value/1000*audio.duration);});
   ui.seek.addEventListener('change',()=>{if(audio.duration>0)audio.currentTime=+ui.seek.value/1000*audio.duration;seeking=false;});
   ui.volume.value=settings.read('volume',70);audio.volume=+ui.volume.value/100;paint(ui.volume);
