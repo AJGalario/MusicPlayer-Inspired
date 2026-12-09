@@ -513,23 +513,16 @@ public class HeadSetApp extends Application {
         return sp;
     }
 
-    private StackPane buildHeroBanner() {
+        private StackPane buildHeroBanner() {
         StackPane banner = new StackPane();
-        banner.setPadding(new Insets(0, 28, 0, 28));
-
-        Rectangle bg = new Rectangle();
-        bg.setArcWidth(24);
-        bg.setArcHeight(24);
-        bg.widthProperty().bind(banner.widthProperty().subtract(56));
-        bg.setHeight(210);
-
-        LinearGradient gradient = new LinearGradient(
-                0, 0, 1, 0, true, CycleMethod.NO_CYCLE,
-                new Stop(0, Color.web("#311f62")),
-                new Stop(0.5, Color.web("#4b2a8a")),
-                new Stop(1, Color.web("#6842b0"))
+        banner.setMinHeight(210);
+        banner.setPrefHeight(210);
+        banner.setMaxHeight(210);
+        banner.setMaxWidth(Double.MAX_VALUE);
+        banner.setStyle(
+                "-fx-background-color: linear-gradient(to right, #311f62, #4b2a8a, #6842b0);" +
+                "-fx-background-radius: 24;"
         );
-        bg.setFill(gradient);
 
         Label tag = new Label("✦  YOUR MUSIC, YOUR WAY");
         tag.setStyle("-fx-font-size: 10px; -fx-font-weight: bold; -fx-text-fill: " + ACCENT2 + ";");
@@ -571,8 +564,12 @@ public class HeadSetApp extends Application {
         HBox bannerContent = new HBox(leftBox, bannerSpacer, rightBox);
         bannerContent.setAlignment(Pos.CENTER_LEFT);
 
-        banner.getChildren().addAll(bg, bannerContent);
-        return banner;
+        banner.getChildren().add(bannerContent);
+
+        StackPane wrapper = new StackPane(banner);
+        wrapper.setPadding(new Insets(0, 28, 0, 28));
+        wrapper.setMaxWidth(Double.MAX_VALUE);
+        return wrapper;
     }
 
     private StackPane buildVinylGraphic() {
@@ -599,17 +596,19 @@ public class HeadSetApp extends Application {
         return vinyl;
     }
 
-    private Node createActionCard(String icon, String colorHex, String title, String subtitle, Runnable action) {
-        StackPane card = new StackPane();
+        private Node createActionCard(String icon, String colorHex, String title, String subtitle, Runnable action) {
+        HBox card = new HBox(12);
         HBox.setHgrow(card, Priority.ALWAYS);
+        card.setMaxWidth(Double.MAX_VALUE);
+        card.setMinHeight(84);
+        card.setPrefHeight(84);
+        card.setAlignment(Pos.CENTER_LEFT);
+        card.setPadding(new Insets(16));
+        card.setCursor(javafx.scene.Cursor.HAND);
 
-        Rectangle bg = new Rectangle();
-        bg.setArcWidth(16);
-        bg.setArcHeight(16);
-        bg.setFill(Color.web(BG_CARD));
-        bg.setStroke(Color.web(BORDER_C));
-        bg.widthProperty().bind(card.widthProperty());
-        bg.setHeight(84);
+        String normalStyle = "-fx-background-color: " + BG_CARD + "; -fx-background-radius: 16; -fx-border-color: " + BORDER_C + "; -fx-border-radius: 16;";
+        String hoverStyle  = "-fx-background-color: " + BG_HOVER + "; -fx-background-radius: 16; -fx-border-color: " + BORDER_C + "; -fx-border-radius: 16;";
+        card.setStyle(normalStyle);
 
         StackPane iconBg = new StackPane();
         Rectangle ir = new Rectangle(34, 34, Color.web(colorHex, 0.2));
@@ -631,20 +630,15 @@ public class HeadSetApp extends Application {
         Label arrow = new Label("↗");
         arrow.setStyle("-fx-font-size: 14px; -fx-text-fill: " + TEXT_SEC + ";");
 
-        HBox content = new HBox(12, iconBg, textBox, sp, arrow);
-        content.setAlignment(Pos.CENTER_LEFT);
-        content.setPadding(new Insets(16));
-
-        card.getChildren().addAll(bg, content);
-        card.setCursor(javafx.scene.Cursor.HAND);
+        card.getChildren().addAll(iconBg, textBox, sp, arrow);
         card.setOnMouseClicked(e -> action.run());
 
         card.setOnMouseEntered(e -> {
-            bg.setFill(Color.web(BG_HOVER));
+            card.setStyle(hoverStyle);
             arrow.setStyle("-fx-font-size: 14px; -fx-text-fill: " + ACCENT2 + ";");
         });
         card.setOnMouseExited(e -> {
-            bg.setFill(Color.web(BG_CARD));
+            card.setStyle(normalStyle);
             arrow.setStyle("-fx-font-size: 14px; -fx-text-fill: " + TEXT_SEC + ";");
         });
 
