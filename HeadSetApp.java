@@ -56,6 +56,11 @@ public class HeadSetApp extends Application {
     private static final String TEXT_SEC  = "#8a85a8";
     private static final String PLAYER_BG = "#0d0b18";
 
+    private static final double RESIZE_MARGIN = 6.0;
+    private boolean resizing = false;
+    private boolean resizeLeft, resizeRight, resizeTop, resizeBottom;
+    private double startMouseX, startMouseY, startX, startY, startW, startH;
+
     // ── Persistence & Drag-and-Drop Constants ─────────────────────────────────
     private static final Path ORDER_FILE = Path.of(System.getProperty("user.home"), ".headset", "library_order.txt");
     private static final DataFormat TRACK_INDEX_FORMAT = new DataFormat("application/x-headset-track-index");
@@ -158,6 +163,7 @@ public class HeadSetApp extends Application {
 
         Scene scene = new Scene(root, 1180, 750);
         scene.setFill(Color.TRANSPARENT);
+        enableWindowResizing(stage, scene);
 
         stage.initStyle(StageStyle.UNDECORATED);
         stage.setTitle("HeadSet");
@@ -1485,5 +1491,87 @@ public class HeadSetApp extends Application {
         saveLibraryState();
         if (player != null) player.dispose();
         System.exit(0);
+    }
+
+        private void enableWindowResizing(Stage stage, Scene scene) {
+        scene.setOnMouseMoved(e -> {
+            if (stage.isMaximized() || resizing) return;
+            double x = e.getSceneX();
+            double y = e.getSceneY();
+            double w = scene.getWidth();
+            double h = scene.getHeight();
+
+            boolean left = x <= RESIZE_MARGIN;
+            boolean right = x >= w - RESIZE_MARGIN;
+            boolean top = y <= RESIZE_MARGIN;
+            boolean bottom = y >= h - RESIZE_MARGIN;
+
+            javafx.scene.Cursor cursor = javafx.scene.Cursor.DEFAULT;
+            if (top && left) cursor = javafx.scene.Cursor.NW_RESIZE;
+            else if (top && right) cursor = javafx.scene.Cursor.NE_RESIZE;
+            else if (bottom && left) cursor = javafx.scene.Cursor.SW_RESIZE;
+            else if (bottom && right) cursor = javafx.scene.Cursor.SE_RESIZE;
+            else if (left) cursor = javafx.scene.Cursor.W_RESIZE;
+            else if (right) cursor = javafx.scene.Cursor.E_RESIZE;
+            else if (top) cursor = javafx.scene.Cursor.N_RESIZE;
+            else if (bottom) cursor = javafx.scene.Cursor.S_RESIZE;
+
+            scene.setCursor(cursor);
+        });
+
+        scene.setOnMousePressed(e -> {
+            if (stage.isMaximized() || e.getButton() != javafx.scene.input.MouseButton.PRIMARY) return;
+            double x = e.getSceneX();
+            double y = e.getSceneY();
+            double w = scene.getWidth();
+            double h = scene.getHeight();
+
+            resizeLeft = x <= RESIZE_MARGIN;
+            resizeRight = x >= w - RESIZE_MARGIN;
+            resizeTop = y <= RESIZE_MARGIN;
+            resizeBottom = y >= h - RESIZE_MARGIN;
+            resizing = resizeLeft || resizeRight || resizeTop || resizeBottom;
+
+            if (resizing) {
+                startMouseX = e.getScreenX();
+                startMouseY = e.getScreenY();
+                startX = stage.getX();
+                startY = stage.getY();
+                startW = stage.getWidth();
+                startH = stage.getHeight();
+                e.consume();
+            }
+        });
+
+        scene.setOnMouseDragged(e -> {
+            if (!resizing) return;
+            double dx = e.getScreenX() - startMouseX;
+            double dy = e.getScreenY() - startMouseY;
+            double minW = Math.max(100, stage.getMinWidth());
+            double minH = Math.max(100, stage.getMinHeight());
+
+            if (resizeRight) {
+                stage.setWidth(Math.max(minW, startW + dx));
+            }
+            if (resizeLeft) {
+                double newW = Math.max(minW, startW - dx);
+                stage.setX(startX + (startW - newW));
+                stage.setWidth(newW);
+            }
+            if (resizeBottom) {
+                stage.setHeight(Math.max(minH, startH + dy));
+            }
+            if (resizeTop) {
+                double newH = Math.max(minH, startH - dy);
+                stage.setY(startY + (startH - newH));
+                stage.setHeight(newH);
+            }
+            e.consume();
+        });
+
+        scene.setOnMouseReleased(e -> {
+            resizing = false;
+            resizeLeft = resizeRight = resizeTop = resizeBottom = false;
+        });
     }
 }
