@@ -228,6 +228,7 @@ public class MusicServer {
         if (!"1".equals(System.getenv("HEADSET_WIDGET"))) { openBrowser(url); return; }
         String os = System.getProperty("os.name", "").toLowerCase();
         if (os.contains("win")) {
+            if (focusExistingWidgetWindow()) return;
             String[] candidates = {
                 System.getenv("PROGRAMFILES(X86)") + "\\Microsoft\\Edge\\Application\\msedge.exe",
                 System.getenv("PROGRAMFILES") + "\\Microsoft\\Edge\\Application\\msedge.exe",
@@ -256,6 +257,55 @@ public class MusicServer {
         }
         // If no app-capable browser is available, fall back to the regular browser.
         openBrowser(url);
+    }
+
+    /** If a HeadSet widget window is already open, bring it to the foreground instead of opening another. */
+    static boolean focusExistingWidgetWindow() {
+        String script = """
+                $code = @'
+                using System;
+                using System.Text;
+                using System.Runtime.InteropServices;
+                public class HeadSetFocus {
+                  public delegate bool EnumProc(IntPtr h, IntPtr l);
+                  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
+                  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+                  [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+                  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+                  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+                  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+                  public static bool Focus() {
+                    IntPtr target = IntPtr.Zero;
+                    EnumWindows((h, l) => {
+                      if (!IsWindowVisible(h)) return true;
+                      var sb = new StringBuilder(512);
+                      GetWindowText(h, sb, sb.Capacity);
+                      if (sb.ToString().IndexOf("HeadSet", StringComparison.OrdinalIgnoreCase) >= 0) {
+                        target = h;
+                        return false;
+                      }
+                      return true;
+                    }, IntPtr.Zero);
+                    if (target == IntPtr.Zero) return false;
+                    if (IsIconic(target)) ShowWindow(target, 9);
+                    SetForegroundWindow(target);
+                    return true;
+                  }
+                }
+                '@
+                Add-Type -TypeDefinition $code -ErrorAction SilentlyContinue
+                if ([HeadSetFocus]::Focus()) { exit 0 } else { exit 1 }
+                """;
+        try {
+            Process p = new ProcessBuilder("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "-")
+                    .redirectErrorStream(true)
+                    .start();
+            p.getOutputStream().write(script.getBytes(StandardCharsets.UTF_8));
+            p.getOutputStream().close();
+            return p.waitFor() == 0;
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     /**
