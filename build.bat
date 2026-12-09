@@ -127,6 +127,7 @@ if exist "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe" (
 
 :: ---- Step 8: Build Standalone Windows App (jpackage) ---------------------
 echo [8/9] Building standalone Windows bundle with jpackage...
+if exist "%OUT%\HeadSet" rmdir /s /q "%OUT%\HeadSet"
 set JP="%JPACKAGE%" --type app-image --name HeadSet --input "%DIST%" --main-jar headset.jar --main-class HeadSetApp --dest "%OUT%" --app-version 1.0.0 --vendor HeadSet --java-options -Xmx256m --java-options -Djava.awt.headless=false --java-options "--module-path lib" --java-options "--add-modules javafx.controls,javafx.media,javafx.swing" --java-options "--add-opens javafx.graphics/com.sun.javafx.sg.prism=ALL-UNNAMED"
 
 if exist "%DIST%\icon.ico" (
