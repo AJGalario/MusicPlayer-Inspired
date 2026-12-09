@@ -19,7 +19,7 @@
     write(name, value) {try{localStorage.setItem('hw:' + name, JSON.stringify(value));}catch{}}
   };
   let tracks = [], current = -1, shuffle = settings.read('shuffle',false), repeat = settings.read('repeat',0);
-  let playingOrder = [], seeking = false, toastTimer, currentObjectUrls = [];
+  let playingOrder = [], seeking = false, toastTimer, currentObjectUrls = [], autoRefreshDone = false;
   let audioContext, filters = [];
   const frequencies = [60,250,1000,4000,12000];
   const presets = {flat:[0,0,0,0,0],bass:[8,5,0,-2,-3],vocal:[-3,-1,4,5,2],pop:[-1,2,4,2,-1],rock:[5,3,-1,3,5]};
@@ -27,9 +27,56 @@
   if(!Array.isArray(gains)||gains.length!==5) gains=[0,0,0,0,0];
   const fmt = sec => Number.isFinite(sec) ? `${Math.floor(sec/60)}:${String(Math.floor(sec%60)).padStart(2,'0')}` : '0:00';
   const paint = el => el.style.setProperty('--fill',`${100*(+el.value-(+el.min||0))/((+el.max||100)-(+el.min||0))}%`);
+  const isStandalone = location.protocol === 'file:';
   const getSrc = t => t.local ? t.src : '/audio/'+encodeURIComponent(t.id);
-  const getCover = t => !t.local && t.cover ? '/cover/'+encodeURIComponent(t.id) : null;
+  const getCover = t => t.coverUrl ? t.coverUrl : (!t.local && t.cover ? '/cover/'+encodeURIComponent(t.id) : null);
   function toast(s){ui.toast.textContent=s;ui.toast.classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>ui.toast.classList.remove('visible'),2300);}
+  const busy = {kind:null, token:0, shownAt:0};
+  function setBusy(kind, label, ratio){
+    if(busy.kind !== kind){ busy.token++; busy.shownAt = performance.now(); }
+    busy.kind = kind;
+    const strip = $('loadStrip');
+    strip.hidden = false;
+    $('loadLabel').textContent = label;
+    const fill = $('loadFill');
+    if(ratio == null || !Number.isFinite(ratio)){
+      strip.classList.add('indeterminate');
+      strip.removeAttribute('aria-valuenow');
+      $('loadPct').textContent = '';
+      fill.style.width = '';
+    }else{
+      const pct = Math.max(0, Math.min(100, Math.round(ratio * 100)));
+      strip.classList.remove('indeterminate');
+      strip.setAttribute('aria-valuenow', String(pct));
+      fill.style.width = pct + '%';
+      $('loadPct').textContent = pct + '%';
+    }
+  }
+  function clearBusy(kind){
+    if(kind && busy.kind !== kind) return;
+    const token = ++busy.token;
+    const kindNow = busy.kind;
+    const wait = Math.max(0, 450 - (performance.now() - busy.shownAt));
+    setTimeout(() => {
+      if(busy.token !== token || busy.kind !== kindNow) return;
+      busy.kind = null;
+      const strip = $('loadStrip');
+      strip.hidden = true;
+      strip.classList.remove('indeterminate');
+    }, wait);
+  }
+  function bufferRatio(){
+    const d = audio.duration;
+    if(!Number.isFinite(d) || d <= 0) return null;
+    try{
+      if(!audio.buffered || !audio.buffered.length) return 0;
+      return Math.min(1, audio.buffered.end(audio.buffered.length - 1) / d);
+    }catch{return null;}
+  }
+  function showSongLoad(label){
+    if(busy.kind === 'upload' || busy.kind === 'library') return;
+    setBusy('song', label, bufferRatio());
+  }
   function panel(name){
     const library = name==='library', eq=name==='settings';
     ui.library.hidden=!library; ui.settings.hidden=!eq;
@@ -45,7 +92,7 @@
   ui.add.addEventListener('click',()=>ui.fileInput.click());
   $('uploadBtn').addEventListener('click',()=>ui.fileInput.click());
   $('emptyAdd').addEventListener('click',()=>ui.fileInput.click());
-  $('refresh').addEventListener('click',()=>loadTracks(true));
+  $('refresh').addEventListener('click',()=>loadTracks(null,true));
   function rebuildOrder(){
     playingOrder=tracks.map((_,i)=>i);
     if(shuffle)for(let i=playingOrder.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[playingOrder[i],playingOrder[j]]=[playingOrder[j],playingOrder[i]];}
@@ -58,22 +105,50 @@
   }
   ui.shuffle.addEventListener('click',()=>{shuffle=!shuffle;settings.write('shuffle',shuffle);rebuildOrder();updateModes();toast(shuffle?'Shuffle on':'Shuffle off');});
   ui.repeat.addEventListener('click',()=>{repeat=(repeat+1)%3;settings.write('repeat',repeat);updateModes();toast(['Repeat off','Repeat all','Repeat one'][repeat]);});
+  function formatArtistLine(t){
+    const artist = t.artist || t.albumArtist || (t.local ? 'Local file' : 'Unknown artist');
+    return t.album ? `${artist} · ${t.album}` : artist;
+  }
+  function syncTrackDisplay(t){
+    ui.title.textContent = t.title || 'Untitled';
+    ui.title.title = t.title || '';
+    ui.artist.textContent = formatArtistLine(t);
+    ui.artist.title = t.albumArtist && t.albumArtist !== t.artist ? `Album Artist: ${t.albumArtist}` : '';
+    const cover = getCover(t);
+    ui.cover.hidden = !cover;
+    ui.fallback.hidden = !!cover;
+    if(cover){
+      if(ui.cover.getAttribute('src') !== cover){
+        ui.cover.onload = () => {
+          try{
+            const c = document.createElement('canvas');
+            c.width = c.height = 20;
+            c.getContext('2d').drawImage(ui.cover, 0, 0, 20, 20);
+            const d = c.getContext('2d').getImageData(10, 10, 1, 1).data;
+            document.documentElement.style.setProperty('--accent', `rgb(${Math.max(130, d[0])},${Math.max(116, d[1])},${Math.max(165, d[2])})`);
+          }catch{}
+        };
+        ui.cover.src = cover;
+      }
+    } else {
+      ui.cover.removeAttribute('src');
+      document.documentElement.style.setProperty('--accent', '#c8b6ff');
+    }
+    updateMedia(t);
+    document.title = `${t.title || 'Untitled'} · HeadSet`;
+  }
   function updateMedia(t){
     if(!('mediaSession' in navigator))return;
-    try{navigator.mediaSession.metadata=new MediaMetadata({title:t.title,artist:t.artist||'Local music',artwork:getCover(t)?[{src:getCover(t)}]:[]});}catch{}
+    try{navigator.mediaSession.metadata=new MediaMetadata({title:t.title,artist:t.artist||t.albumArtist||'Local music',album:t.album||'',artwork:getCover(t)?[{src:getCover(t)}]:[]});}catch{}
   }
   function setTrack(i,autoplay=false){
     if(i<0||i>=tracks.length)return;
     const t=tracks[i]; current=i;
     audio.src=getSrc(t);audio.load();
-    ui.title.textContent=t.title||'Untitled';ui.title.title=t.title||'';
-    ui.artist.textContent=t.artist||(t.local?'Local file':'Unknown artist');
     ui.label.textContent='NOW PLAYING';
-    const cover=getCover(t);ui.cover.hidden=!cover;ui.fallback.hidden=!!cover;
-    if(cover){ui.cover.onload=()=>{try{const c=document.createElement('canvas');c.width=c.height=20;c.getContext('2d').drawImage(ui.cover,0,0,20,20);const d=c.getContext('2d').getImageData(10,10,1,1).data;document.documentElement.style.setProperty('--accent',`rgb(${Math.max(130,d[0])},${Math.max(116,d[1])},${Math.max(165,d[2])})`);}catch{}};ui.cover.src=cover;}
-    else {ui.cover.removeAttribute('src');document.documentElement.style.setProperty('--accent','#c8b6ff');}
+    syncTrackDisplay(t);
     ui.seek.value=0;paint(ui.seek);ui.elapsed.textContent='0:00';ui.duration.textContent='0:00';
-    settings.write('last',t.id); renderList(); updateMedia(t); document.title=`${t.title} · HeadSet`;
+    settings.write('last',t.id); renderList();
     if(autoplay) playAudio();
   }
   function playAudio(){
@@ -109,6 +184,21 @@
   });
   audio.addEventListener('ended',()=>step(1,true));
   audio.addEventListener('loadedmetadata',()=>ui.duration.textContent=fmt(audio.duration));
+  audio.addEventListener('loadstart',()=>showSongLoad('Loading song'));
+  audio.addEventListener('waiting',()=>showSongLoad('Buffering'));
+  audio.addEventListener('stalled',()=>showSongLoad('Buffering'));
+  audio.addEventListener('progress',()=>{
+    if(busy.kind==='upload'||busy.kind==='library')return;
+    const ratio=bufferRatio();
+    if(ratio!=null&&ratio>=0.995)clearBusy('song');
+    else if(audio.readyState<3||audio.networkState===audio.NETWORK_LOADING)showSongLoad(audio.readyState<2?'Loading song':'Buffering');
+  });
+  audio.addEventListener('canplaythrough',()=>clearBusy('song'));
+  audio.addEventListener('playing',()=>{
+    const ratio=bufferRatio();
+    if(ratio==null||ratio>=0.995||audio.readyState>=4)clearBusy('song');
+  });
+  audio.addEventListener('error',()=>clearBusy('song'));
   audio.addEventListener('timeupdate',()=>{if(!seeking&&audio.duration>0&&Number.isFinite(audio.duration)){ui.seek.value=Math.round(audio.currentTime/audio.duration*1000);paint(ui.seek);}ui.elapsed.textContent=fmt(audio.currentTime);ui.duration.textContent=fmt(audio.duration);if('mediaSession' in navigator&&navigator.mediaSession.setPositionState&&Number.isFinite(audio.duration)&&audio.duration>0){try{navigator.mediaSession.setPositionState({duration:audio.duration,position:audio.currentTime,playbackRate:audio.playbackRate});}catch{}}});
   audio.addEventListener('error',()=>{if(audio.src)toast('This audio format could not be played');});
   ui.seek.addEventListener('input',()=>{seeking=true;paint(ui.seek);if(audio.duration>0)ui.elapsed.textContent=fmt(+ui.seek.value/1000*audio.duration);});
@@ -122,13 +212,13 @@
     const q=ui.search.value.toLowerCase().trim();ui.songs.textContent='';
     let visible=0;
     tracks.forEach((t,i)=>{
-      if(q&&!`${t.title} ${t.artist}`.toLowerCase().includes(q))return;
+      if(q&&!`${t.title} ${t.artist} ${t.albumArtist||''} ${t.album||''}`.toLowerCase().includes(q))return;
       visible++;
       const li=document.createElement('li'), b=document.createElement('button');b.className='song-button'+(i===current?' active':'');b.type='button';
       const art=document.createElement('span');art.className='mini-art';
       const cover=getCover(t);
       if(cover){const img=document.createElement('img');img.src=cover;img.alt='';img.onerror=()=>{img.remove();art.textContent='♫';};art.append(img);}else art.textContent='♫';
-      const meta=document.createElement('span');meta.className='list-meta';const title=document.createElement('strong');title.textContent=t.title||'Untitled';const artist=document.createElement('small');artist.textContent=t.artist||(t.local?'Local file':'Unknown artist');meta.append(title,artist);
+      const meta=document.createElement('span');meta.className='list-meta';const title=document.createElement('strong');title.textContent=t.title||'Untitled';const artist=document.createElement('small');artist.textContent=formatArtistLine(t);meta.append(title,artist);
       const arrow=document.createElement('span');arrow.className='song-arrow';arrow.textContent=i===current?'●':'▶';
       b.append(art,meta,arrow);b.addEventListener('click',()=>{setTrack(i,true);panel(null);});li.append(b);ui.songs.append(li);
     });
@@ -139,11 +229,175 @@
     ui.libraryCount.textContent=tracks.length;
   }
   ui.search.addEventListener('input',renderList);
-  async function loadTracks(targetId = null, notify = false){
+  const localDb = {
+    open(){
+      return new Promise((res, rej) => {
+        if(!window.indexedDB){ rej(); return; }
+        const req = indexedDB.open('headset-apk-db', 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if(!db.objectStoreNames.contains('tracks')) db.createObjectStore('tracks', {keyPath:'id'});
+        };
+        req.onsuccess = () => res(req.result);
+        req.onerror = () => rej(req.error);
+      });
+    },
+    async getAll(){
+      try{
+        const db = await this.open();
+        return await new Promise((res, rej) => {
+          const tx = db.transaction('tracks', 'readonly');
+          const r = tx.objectStore('tracks').getAll();
+          r.onsuccess = () => res(r.result || []);
+          r.onerror = () => rej(r.error);
+        });
+      }catch{ return []; }
+    },
+    async put(item){
+      try{
+        const db = await this.open();
+        await new Promise((res, rej) => {
+          const tx = db.transaction('tracks', 'readwrite');
+          tx.objectStore('tracks').put(item);
+          tx.oncomplete = () => res();
+          tx.onerror = () => rej(tx.error);
+        });
+      }catch{}
+    }
+  };
+
+  function parseId3FromBuffer(buf){
+    const u = new Uint8Array(buf);
+    if(u.length < 10 || u[0] !== 73 || u[1] !== 68 || u[2] !== 51) return {};
+    const ver = u[3], flags = u[5];
+    const tagSize = ((u[6]&0x7f)<<21)|((u[7]&0x7f)<<14)|((u[8]&0x7f)<<7)|(u[9]&0x7f);
+    let pos = 10;
+    const end = Math.min(u.length, 10 + tagSize);
+    if((flags & 0x40) && pos + 4 <= end){
+      const ext = ver === 4 ? (((u[pos]&0x7f)<<21)|((u[pos+1]&0x7f)<<14)|((u[pos+2]&0x7f)<<7)|(u[pos+3]&0x7f)) : (((u[pos]<<24)|(u[pos+1]<<16)|(u[pos+2]<<8)|u[pos+3])>>>0) + 4;
+      pos += ext;
+    }
+    const dec = (bytes, enc) => {
+      try{
+        const label = enc === 1 || enc === 2 ? 'utf-16' : enc === 3 ? 'utf-8' : 'iso-8859-1';
+        return new TextDecoder(label).decode(bytes).replace(/\0.*$/,'').trim();
+      }catch{ return ''; }
+    };
+    const out = {};
+    while(pos < end){
+      const hLen = ver === 2 ? 6 : 10;
+      if(pos + hLen > end || u[pos] === 0) break;
+      const id = String.fromCharCode(...u.slice(pos, pos + (ver === 2 ? 3 : 4)));
+      const sz = ver === 2 ? ((u[pos+3]<<16)|(u[pos+4]<<8)|u[pos+5])
+               : ver === 4 ? (((u[pos+4]&0x7f)<<21)|((u[pos+5]&0x7f)<<14)|((u[pos+6]&0x7f)<<7)|(u[pos+7]&0x7f))
+               : (((u[pos+4]<<24)|(u[pos+5]<<16)|(u[pos+6]<<8)|u[pos+7])>>>0);
+      if(sz <= 0 || pos + hLen + sz > end) break;
+      const d = u.slice(pos + hLen, pos + hLen + sz);
+      if(id === 'TIT2' || id === 'TT2') out.title = dec(d.slice(1), d[0]);
+      else if(id === 'TPE1' || id === 'TP1') out.artist = dec(d.slice(1), d[0]);
+      else if(id === 'TPE2' || id === 'TP2') out.albumArtist = dec(d.slice(1), d[0]);
+      else if(id === 'TALB' || id === 'TAL') out.album = dec(d.slice(1), d[0]);
+      else if((id === 'APIC' || id === 'PIC') && !out.coverBlob && d.length > 8){
+        const enc = d[0];
+        let p = 1;
+        if(id === 'PIC'){ p += 3; } else { while(p < d.length && d[p] !== 0) p++; p++; }
+        p++; // picture type
+        if(enc === 1 || enc === 2){ while(p + 1 < d.length && !(d[p] === 0 && d[p+1] === 0)) p += 2; p += 2; }
+        else { while(p < d.length && d[p] !== 0) p++; p++; }
+        if(p < d.length){
+          const img = d.slice(p);
+          const mime = (img[0]===0x89 && img[1]===0x50) ? 'image/png' : 'image/jpeg';
+          out.coverBlob = new Blob([img], {type: mime});
+        }
+      }
+      pos += hLen + sz;
+    }
+    return out;
+  }
+
+  async function enrichLocalFile(file){
+    const base = file.name.replace(/\.[^.]+$/, '');
+    const split = base.indexOf(' - ');
+    const tilde = base.indexOf(' ~ ');
+    let fileArtist = '', fileTitle = base;
+    if(split > 0){ fileArtist = base.slice(0, split).trim(); fileTitle = base.slice(split + 3).trim(); }
+    else if(tilde > 0){ fileArtist = base.slice(0, tilde).trim(); fileTitle = base.slice(tilde + 3).trim(); }
+
+    let tags = {};
     try{
-      const res = await fetch('/api/tracks', {cache: 'no-store'});
-      if(!res.ok) throw Error('Server unavailable');
-      const remote = await res.json();
+      const slice = await file.slice(0, Math.min(file.size, 2 * 1024 * 1024)).arrayBuffer();
+      tags = parseId3FromBuffer(slice);
+    }catch{}
+
+    let title = tags.title || fileTitle;
+    let artist = tags.artist || fileArtist;
+    let albumArtist = tags.albumArtist || artist;
+    let album = tags.album || '';
+    let coverBlob = tags.coverBlob || null;
+    let coverUrl = coverBlob ? URL.createObjectURL(coverBlob) : null;
+
+    if(!coverUrl || !album || !albumArtist){
+      try{
+        const q = (artist ? `${artist} ${title}` : base)
+          .replace(/\[[^\]]*\]/g, ' ')
+          .replace(/\((official\s*(audio|video|music\s*video|lyric\s*video|visualizer)|lyrics?|audio|hd|4k|hq)\)/gi, ' ')
+          .replace(/\b(ft\.?|feat\.?)\s+/gi, ' ')
+          .replace(/[_~]/g, ' ').replace(/\s+/g, ' ').trim();
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 4000);
+        const res = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=music&entity=song&limit=1`, {signal: ctrl.signal});
+        clearTimeout(timer);
+        if(res.ok){
+          const json = await res.json();
+          const hit = json.results && json.results[0];
+          if(hit){
+            if(!tags.title && hit.trackName) title = hit.trackName;
+            if(!artist && hit.artistName) artist = hit.artistName;
+            if(!albumArtist) albumArtist = hit.collectionArtistName || hit.artistName || artist;
+            if(!album && hit.collectionName) album = hit.collectionName;
+            if(!coverUrl && hit.artworkUrl100){
+              const hiRes = hit.artworkUrl100.replace(/\d+x\d+bb/, '600x600bb');
+              try{
+                const imgRes = await fetch(hiRes);
+                if(imgRes.ok){
+                  coverBlob = await imgRes.blob();
+                  coverUrl = URL.createObjectURL(coverBlob);
+                }
+              }catch{ coverUrl = hiRes; }
+            }
+          }
+        }
+      }catch{}
+    }
+    if(coverUrl && coverUrl.startsWith('blob:')) currentObjectUrls.push(coverUrl);
+    return { title, artist, albumArtist, album, coverBlob, coverUrl };
+  }
+
+  async function loadTracks(targetId = null, notify = false){
+    const showLibraryLoad = busy.kind !== 'upload' && busy.kind !== 'song';
+    if(showLibraryLoad) setBusy('library', 'Loading library', null);
+    try{
+      let remote = [];
+      if(!isStandalone){
+        const res = await fetch('/api/tracks', {cache: 'no-store'});
+        if(!res.ok) throw Error('Server unavailable');
+        remote = await res.json();
+      } else {
+        const stored = await localDb.getAll();
+        const existingIds = new Set(tracks.map(t => t.id));
+        for(const item of stored){
+          if(existingIds.has(item.id) || !item.file) continue;
+          const src = URL.createObjectURL(item.file);
+          currentObjectUrls.push(src);
+          const coverUrl = item.coverBlob ? URL.createObjectURL(item.coverBlob) : (item.coverUrl || null);
+          if(coverUrl && coverUrl.startsWith('blob:')) currentObjectUrls.push(coverUrl);
+          tracks.push({
+            id: item.id, title: item.title, artist: item.artist,
+            albumArtist: item.albumArtist || '', album: item.album || '',
+            local: true, src, cover: !!coverUrl, coverUrl
+          });
+        }
+      }
       const local = tracks.filter(t => t.local);
       tracks = [...remote, ...local];
 
@@ -157,7 +411,10 @@
       } else if (current >= 0 && !audio.paused) {
         const keep = tracks[current]?.id;
         const idx = tracks.findIndex(t => t.id === keep);
-        if (idx >= 0) current = idx;
+        if (idx >= 0) {
+          current = idx;
+          syncTrackDisplay(tracks[idx]);
+        }
       } else {
         const keep = tracks[current]?.id ?? settings.read('last', null);
         const idx = tracks.findIndex(t => t.id === keep);
@@ -171,51 +428,87 @@
       }
       rebuildOrder();
       renderList();
+      if(!autoRefreshDone && tracks.some(t => !t.local && (!t.cover || !t.album))){
+        autoRefreshDone = true;
+        setTimeout(() => loadTracks(), 3000);
+      }
       if(notify) toast('Library refreshed');
     }catch(err){
       renderList();
       if(notify) toast('Server not available');
+    }finally{
+      clearBusy('library');
     }
   }
 
+  function uploadFile(file, onProgress){
+    return new Promise(resolve => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/upload');
+      xhr.setRequestHeader('X-Filename', encodeURIComponent(file.name));
+      xhr.upload.onprogress = e => { if(e.lengthComputable) onProgress(e.loaded, e.total); };
+      xhr.onload = () => {
+        try { resolve(xhr.status >= 200 && xhr.status < 300 ? JSON.parse(xhr.responseText) : null); }
+        catch { resolve(null); }
+      };
+      xhr.onerror = () => resolve(null);
+      xhr.send(file);
+    });
+  }
   async function handleFiles(fileList){
-    const files = Array.from(fileList || []);
-    if(!files.length) return;
+    const files = Array.from(fileList || []).filter(file => /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac|webm)$/i.test(file.name));
+    if(!files.length){ toast('No supported audio files selected'); return; }
     let lastUploadedId = null;
     let count = 0;
-    toast('Adding music...');
+    const totalBytes = files.reduce((sum, file) => sum + (file.size || 0), 0) || 1;
+    let finishedBytes = 0;
+    setBusy('upload', 'Adding music', 0);
 
     for(const file of files){
-      if(!/\.(mp3|m4a|aac|wav|ogg|oga|opus|flac|webm)$/i.test(file.name)) continue;
       let uploaded = false;
-      try {
-        const res = await fetch('/api/upload', {
-          method: 'POST',
-          headers: {'X-Filename': encodeURIComponent(file.name)},
-          body: file
-        });
-        if(res.ok){
-          const data = await res.json();
-          if(data.ok){
+      if(!isStandalone){
+        try {
+          const data = await uploadFile(file, loaded => {
+            setBusy('upload', 'Adding music', (finishedBytes + loaded) / totalBytes);
+          });
+          if(data && data.ok){
             uploaded = true;
             lastUploadedId = data.id;
             count++;
           }
+        }catch(e){
+          console.warn('Upload error, using local blob:', e);
         }
-      }catch(e){
-        console.warn('Upload error, using local blob:', e);
       }
+      finishedBytes += file.size || 0;
 
       if(!uploaded){
         try {
           const url = URL.createObjectURL(file);
           currentObjectUrls.push(url);
-          const base = file.name.replace(/\.[^.]+$/, '');
-          const split = base.indexOf(' - ');
-          const artist = split > 0 ? base.slice(0, split).trim() : '';
-          const title = split > 0 ? base.slice(split + 3).trim() : base;
-          const localTrack = {id: 'local:' + Date.now() + '_' + Math.random(), title, artist, local: true, src: url, cover: false};
+          const meta = await enrichLocalFile(file);
+          const id = 'local:' + Date.now() + '_' + Math.random().toString(36).slice(2);
+          const localTrack = {
+            id,
+            title: meta.title,
+            artist: meta.artist,
+            albumArtist: meta.albumArtist,
+            album: meta.album,
+            local: true,
+            src: url,
+            cover: !!meta.coverUrl,
+            coverUrl: meta.coverUrl
+          };
           tracks.push(localTrack);
+          if(isStandalone){
+            await localDb.put({
+              id, title: meta.title, artist: meta.artist,
+              albumArtist: meta.albumArtist, album: meta.album,
+              coverBlob: meta.coverBlob || null,
+              coverUrl: (!meta.coverBlob && meta.coverUrl) ? meta.coverUrl : null,
+              file
+            });
+          }
           lastUploadedId = localTrack.id;
           count++;
         }catch(err){}
@@ -223,6 +516,7 @@
     }
 
     if(ui.fileInput) ui.fileInput.value = '';
+    clearBusy('upload');
 
     if(count > 0){
       await loadTracks(lastUploadedId);
