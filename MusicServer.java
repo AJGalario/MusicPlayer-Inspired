@@ -236,12 +236,17 @@ public class MusicServer {
                 System.getenv("PROGRAMFILES(X86)") + "\\Google\\Chrome\\Application\\chrome.exe",
                 System.getenv("LOCALAPPDATA") + "\\Google\\Chrome\\Application\\chrome.exe"
             };
+            String localApp = System.getenv("LOCALAPPDATA");
+            String profileDir = (localApp != null && !localApp.isBlank())
+                    ? localApp + "\\HeadSet\\widget-profile"
+                    : System.getProperty("java.io.tmpdir") + "\\headset-widget-profile";
             for (String location : candidates) {
                 if (java.nio.file.Files.isRegularFile(java.nio.file.Path.of(location))) {
                     try {
                         new ProcessBuilder(location,
                                 "--app=" + url,
-                                "--window-size=480,760",
+                                "--user-data-dir=" + profileDir,
+                                "--window-size=420,640",
                                 "--window-position=80,60").start();
                         stripMaximizeButton();
                         return;
@@ -274,15 +279,20 @@ public class MusicServer {
                   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
                   [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
                   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+                  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+                  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
                   public static void Strip() {
                     EnumWindows((h, l) => {
                       if (!IsWindowVisible(h)) return true;
                       var sb = new StringBuilder(512);
                       GetWindowText(h, sb, sb.Capacity);
                       if (sb.ToString().IndexOf("HeadSet", StringComparison.OrdinalIgnoreCase) < 0) return true;
+                      RECT r;
                       if (IsZoomed(h)) {
                         ShowWindow(h, 9);
-                        SetWindowPos(h, IntPtr.Zero, 80, 60, 480, 760, 4 | 32);
+                        SetWindowPos(h, IntPtr.Zero, 80, 60, 420, 640, 4 | 32);
+                      } else if (GetWindowRect(h, out r) && ((r.Right - r.Left) > 520 || (r.Bottom - r.Top) > 720)) {
+                        SetWindowPos(h, IntPtr.Zero, 80, 60, 420, 640, 4 | 32);
                       }
                       int style = GetWindowLong(h, -16);
                       int next = style & ~0x00010000;
