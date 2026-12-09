@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://363l5l1prd5f"
+path="res://.godot/imported/Rynx - Want You (feat. Miranda Glory) [ogRCYa6-WSA].mp3-2751e580c2d6b743afe52977a2da7a0b.mp3str"
+
+[deps]
+
+source_file="res://MusicPlayer-Inspired/music/Rynx - Want You (feat. Miranda Glory) [ogRCYa6-WSA].mp3"
+dest_files=["res://.godot/imported/Rynx - Want You (feat. Miranda Glory) [ogRCYa6-WSA].mp3-2751e580c2d6b743afe52977a2da7a0b.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4
