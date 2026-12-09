@@ -28,6 +28,16 @@
   const fmt = sec => Number.isFinite(sec) ? `${Math.floor(sec/60)}:${String(Math.floor(sec%60)).padStart(2,'0')}` : '0:00';
   const paint = el => el.style.setProperty('--fill',`${100*(+el.value-(+el.min||0))/((+el.max||100)-(+el.min||0))}%`);
   const isStandalone = location.protocol === 'file:';
+  const isWidgetWindow = !isStandalone && /(?:[?&])widget=1\b/.test(location.search);
+  if(isWidgetWindow){
+    const clampWidget = () => {
+      if(window.outerWidth > 460 || window.outerHeight > 680){
+        try{ window.resizeTo(420, 640); }catch{}
+      }
+    };
+    clampWidget();
+    window.addEventListener('resize', clampWidget);
+  }
   const getSrc = t => t.local ? t.src : '/audio/'+encodeURIComponent(t.id);
   const getCover = t => t.coverUrl ? t.coverUrl : (!t.local && t.cover ? '/cover/'+encodeURIComponent(t.id) : null);
   function toast(s){ui.toast.textContent=s;ui.toast.classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>ui.toast.classList.remove('visible'),2300);}
