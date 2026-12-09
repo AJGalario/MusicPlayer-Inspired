@@ -9,6 +9,10 @@ import javafx.scene.Scene;
 import javafx.scene.control.*;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
+import javafx.scene.input.ClipboardContent;
+import javafx.scene.input.DataFormat;
+import javafx.scene.input.Dragboard;
+import javafx.scene.input.TransferMode;
 import javafx.scene.layout.*;
 import javafx.scene.media.AudioEqualizer;
 import javafx.scene.media.Media;
@@ -26,6 +30,7 @@ import javafx.stage.StageStyle;
 import javafx.util.Duration;
 
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
@@ -51,6 +56,10 @@ public class HeadSetApp extends Application {
     private static final String TEXT_SEC  = "#8a85a8";
     private static final String PLAYER_BG = "#0d0b18";
 
+    // ── Persistence & Drag-and-Drop Constants ─────────────────────────────────
+    private static final Path ORDER_FILE = Path.of(System.getProperty("user.home"), ".headset", "library_order.txt");
+    private static final DataFormat TRACK_INDEX_FORMAT = new DataFormat("application/x-headset-track-index");
+
     // ── Track Model ───────────────────────────────────────────────────────────
     static class Track {
         String title;
@@ -73,6 +82,7 @@ public class HeadSetApp extends Application {
     private boolean shuffling = false;
     private boolean repeating = false;
     private boolean isDraggingSeek = false;
+    private boolean isSearchFiltered = false;
 
     // ── UI Components ─────────────────────────────────────────────────────────
     private Stage primaryStage;
@@ -110,7 +120,7 @@ public class HeadSetApp extends Application {
     private final Slider[] eqSliders = new Slider[10];
     private Slider sldTempo;
 
-    // Container for Home track rows
+    // Container for Home & Library track rows
     private VBox homeTracksBox;
     private VBox libTracksBox;
     private Label lblHomeSongCount;
@@ -125,6 +135,9 @@ public class HeadSetApp extends Application {
     @Override
     public void start(Stage stage) {
         this.primaryStage = stage;
+
+        // Restore persisted song order before building views
+        loadLibraryState();
 
         // Build main views
         viewHome = buildHomeView();
@@ -154,13 +167,61 @@ public class HeadSetApp extends Application {
         stage.show();
         stage.centerOnScreen();
 
-        // Scan local music folder if present
+        // Scan local music folder if present (appends any new tracks not already in saved order)
         Path localMusic = Path.of(System.getProperty("user.dir")).resolve("music");
         if (Files.isDirectory(localMusic)) {
             scanDirectory(localMusic.toFile());
         }
 
         installSystemTray(stage);
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════
+    // PERSISTENCE (Saves & restores song order across desktop opens)
+    // ═════════════════════════════════════════════════════════════════════════
+    private void saveLibraryState() {
+        try {
+            Files.createDirectories(ORDER_FILE.getParent());
+            List<String> paths = library.stream().map(t -> t.path).toList();
+            Files.write(ORDER_FILE, paths, StandardCharsets.UTF_8);
+        } catch (Exception ex) {
+            System.err.println("Failed to save library order: " + ex.getMessage());
+        }
+    }
+
+    private void loadLibraryState() {
+        if (!Files.exists(ORDER_FILE)) return;
+        try {
+            List<String> savedPaths = Files.readAllLines(ORDER_FILE, StandardCharsets.UTF_8);
+            for (String p : savedPaths) {
+                if (p == null || p.isBlank()) continue;
+                File f = new File(p.trim());
+                if (f.isFile() && library.stream().noneMatch(t -> t.path.equals(f.getAbsolutePath()))) {
+                    library.add(new Track(f));
+                }
+            }
+        } catch (Exception ex) {
+            System.err.println("Failed to load library order: " + ex.getMessage());
+        }
+    }
+
+    private void moveTrack(int fromIndex, int toIndex) {
+        if (fromIndex < 0 || fromIndex >= library.size() || toIndex < 0 || toIndex > library.size()) return;
+        if (fromIndex == toIndex || fromIndex + 1 == toIndex) return;
+
+        Track currentlyPlaying = (currentIdx >= 0 && currentIdx < library.size()) ? library.get(currentIdx) : null;
+
+        Track moved = library.remove(fromIndex);
+        int insertIndex = (fromIndex < toIndex) ? toIndex - 1 : toIndex;
+        library.add(insertIndex, moved);
+
+        if (currentlyPlaying != null) {
+            currentIdx = library.indexOf(currentlyPlaying);
+        }
+
+        saveLibraryState();
+        refreshHomeTracks();
+        refreshLibraryView();
     }
 
     // ═════════════════════════════════════════════════════════════════════════
@@ -238,7 +299,6 @@ public class HeadSetApp extends Application {
     // 2. SIDEBAR
     // ═════════════════════════════════════════════════════════════════════════
     private VBox buildSidebar() {
-        // App brand with icon
         StackPane brandIconBg = new StackPane();
         Rectangle iconRect = new Rectangle(36, 36, Color.web(ACCENT));
         iconRect.setArcWidth(10);
@@ -257,12 +317,10 @@ public class HeadSetApp extends Application {
         brandBox.setAlignment(Pos.CENTER_LEFT);
         brandBox.setPadding(new Insets(14, 16, 20, 16));
 
-        // Category Header
         Label secLabel = new Label("YOUR SPACE");
         secLabel.setStyle("-fx-font-size: 10px; -fx-font-weight: bold; -fx-text-fill: " + TEXT_SEC + ";");
         secLabel.setPadding(new Insets(8, 16, 6, 16));
 
-        // Nav items
         btnNavHome = createNavButton("🏠", "Home", () -> switchView(viewHome, btnNavHome));
         btnNavNow = createNavButton("🎵", "Now playing", () -> switchView(viewNowPlaying, btnNavNow));
         btnNavLib = createNavButton("📁", "Your library", () -> switchView(viewLibrary, btnNavLib));
@@ -270,7 +328,6 @@ public class HeadSetApp extends Application {
 
         setNavButtonActive(btnNavHome, true);
 
-        // Bottom Collection Card
         StackPane collCard = new StackPane();
         Rectangle collBg = new Rectangle(195, 62, Color.web(BG_CARD));
         collBg.setArcWidth(14);
@@ -371,10 +428,9 @@ public class HeadSetApp extends Application {
     }
 
     // ═════════════════════════════════════════════════════════════════════════
-    // 3. HOME VIEW (Exact recreation of user's uploaded mockup)
+    // 3. HOME VIEW
     // ═════════════════════════════════════════════════════════════════════════
     private Node buildHomeView() {
-        // Top Bar: "WELCOME TO HEADSET / Home" + Search + "+ Add music"
         Label lblWelcome = new Label("WELCOME TO HEADSET");
         lblWelcome.setStyle("-fx-font-size: 9px; -fx-font-weight: bold; -fx-text-fill: " + TEXT_SEC + ";");
         Label lblHomeTitle = new Label("Home");
@@ -400,10 +456,8 @@ public class HeadSetApp extends Application {
         topBar.setAlignment(Pos.CENTER_LEFT);
         topBar.setPadding(new Insets(20, 28, 16, 28));
 
-        // ── HERO GRADIENT BANNER ──
         StackPane heroBanner = buildHeroBanner();
 
-        // ── "MAKE IT YOURS / Jump right in" Section with 3 Cards ──
         Label lblMake = new Label("MAKE IT YOURS");
         lblMake.setStyle("-fx-font-size: 9px; -fx-font-weight: bold; -fx-text-fill: " + TEXT_SEC + ";");
         Label lblJump = new Label("Jump right in");
@@ -417,7 +471,7 @@ public class HeadSetApp extends Application {
         Node cardListen = createActionCard("▶", ACCENT, "Listen now", "Pick up where you left off", () -> {
             if (!library.isEmpty()) playTrack(currentIdx >= 0 ? currentIdx : 0);
         });
-        Node cardLibrary = createActionCard("📁", "#528bff", "Your library", "Browse every track", () -> {
+        Node cardLibrary = createActionCard("📁", "#528bff", "Your library", "Browse & drag to reorder", () -> {
             switchView(viewLibrary, btnNavLib);
         });
         Node cardEqualizer = createActionCard("🎚", "#e5944d", "Equalizer", "Find your perfect sound", () -> {
@@ -425,7 +479,6 @@ public class HeadSetApp extends Application {
         });
         cardsBox.getChildren().addAll(cardListen, cardLibrary, cardEqualizer);
 
-        // ── "THE SOUNDTRACK TO YOUR DAY / Your songs" Section ──
         Label lblSoundtrack = new Label("THE SOUNDTRACK TO YOUR DAY");
         lblSoundtrack.setStyle("-fx-font-size: 9px; -fx-font-weight: bold; -fx-text-fill: " + TEXT_SEC + ";");
         Label lblYourSongs = new Label("Your songs");
@@ -478,7 +531,6 @@ public class HeadSetApp extends Application {
         );
         bg.setFill(gradient);
 
-        // Left Content
         Label tag = new Label("✦  YOUR MUSIC, YOUR WAY");
         tag.setStyle("-fx-font-size: 10px; -fx-font-weight: bold; -fx-text-fill: " + ACCENT2 + ";");
 
@@ -505,7 +557,6 @@ public class HeadSetApp extends Application {
         leftBox.setAlignment(Pos.CENTER_LEFT);
         leftBox.setPadding(new Insets(20, 24, 20, 32));
 
-        // Right Content: Vinyl Record Graphic & Waveform
         StackPane vinylGraphic = buildVinylGraphic();
         Label waveText = new Label("GOOD MUSIC • GOOD ENERGY   |||||!|||");
         waveText.setStyle("-fx-font-size: 9px; -fx-font-weight: bold; -fx-text-fill: rgba(255,255,255,0.6); -fx-letter-spacing: 1px;");
@@ -619,19 +670,22 @@ public class HeadSetApp extends Application {
             return;
         }
 
-        // Show top 5 tracks on Home
         int limit = Math.min(5, library.size());
         for (int i = 0; i < limit; i++) {
-            homeTracksBox.getChildren().add(createTrackRow(i, library.get(i)));
+            homeTracksBox.getChildren().add(createTrackRow(i, library.get(i), true));
         }
     }
 
     // ═════════════════════════════════════════════════════════════════════════
-    // 4. LIBRARY VIEW
+    // 4. LIBRARY VIEW (With Drag-and-Drop Reordering)
     // ═════════════════════════════════════════════════════════════════════════
     private Node buildLibraryView() {
         Label title = new Label("Your Library");
         title.setStyle("-fx-font-size: 24px; -fx-font-weight: bold; -fx-text-fill: " + TEXT_PRI + ";");
+
+        Label hint = new Label("Drag tracks to reorder • Order saves automatically");
+        hint.setStyle("-fx-font-size: 11px; -fx-text-fill: " + TEXT_SEC + ";");
+        VBox titleGroup = new VBox(2, title, hint);
 
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
@@ -644,7 +698,7 @@ public class HeadSetApp extends Application {
         btnAddFiles.setStyle("-fx-background-color: " + BG_CARD + "; -fx-text-fill: " + TEXT_PRI + "; -fx-border-color: " + BORDER_C + "; -fx-border-radius: 8; -fx-background-radius: 8; -fx-padding: 8 16; -fx-font-size: 12px; -fx-cursor: hand;");
         btnAddFiles.setOnAction(e -> addFiles());
 
-        HBox top = new HBox(12, title, spacer, btnAddFolder, btnAddFiles);
+        HBox top = new HBox(12, titleGroup, spacer, btnAddFolder, btnAddFiles);
         top.setAlignment(Pos.CENTER_LEFT);
         top.setPadding(new Insets(24, 28, 16, 28));
 
@@ -653,8 +707,11 @@ public class HeadSetApp extends Application {
         cols.setPadding(new Insets(8, 28, 8, 28));
         cols.setStyle("-fx-border-color: " + BORDER_C + "; -fx-border-width: 0 0 1 0;");
 
+        Label cGrip = new Label("");
+        cGrip.setMinWidth(24);
+
         Label cNum = new Label("#");
-        cNum.setMinWidth(40);
+        cNum.setMinWidth(36);
         cNum.setStyle("-fx-text-fill: " + TEXT_SEC + "; -fx-font-size: 11px; -fx-font-weight: bold;");
 
         Label cTitle = new Label("TITLE");
@@ -671,7 +728,7 @@ public class HeadSetApp extends Application {
         cTime.setAlignment(Pos.CENTER_RIGHT);
         cTime.setStyle("-fx-text-fill: " + TEXT_SEC + "; -fx-font-size: 11px; -fx-font-weight: bold;");
 
-        cols.getChildren().addAll(cNum, cTitle, cArtist, cTime);
+        cols.getChildren().addAll(cGrip, cNum, cTitle, cArtist, cTime);
 
         libTracksBox = new VBox(2);
         libTracksBox.setPadding(new Insets(6, 28, 20, 28));
@@ -686,6 +743,7 @@ public class HeadSetApp extends Application {
 
     private void refreshLibraryView() {
         if (libTracksBox == null) return;
+        isSearchFiltered = false;
         libTracksBox.getChildren().clear();
 
         if (library.isEmpty()) {
@@ -712,16 +770,20 @@ public class HeadSetApp extends Application {
         }
 
         for (int i = 0; i < library.size(); i++) {
-            libTracksBox.getChildren().add(createTrackRow(i, library.get(i)));
+            libTracksBox.getChildren().add(createTrackRow(i, library.get(i), true));
         }
     }
 
-    private HBox createTrackRow(int index, Track t) {
+    private HBox createTrackRow(int displayIndex, Track t, boolean draggable) {
         int realIndex = library.indexOf(t);
         boolean isPlayingThis = (realIndex == currentIdx);
 
-        Label num = new Label(String.valueOf(index + 1));
-        num.setMinWidth(40);
+        Label dragGrip = new Label(draggable ? "⋮⋮" : "");
+        dragGrip.setMinWidth(22);
+        dragGrip.setStyle("-fx-text-fill: " + TEXT_SEC + "; -fx-font-size: 13px; -fx-cursor: open-hand;");
+
+        Label num = new Label(String.valueOf(displayIndex + 1));
+        num.setMinWidth(34);
         num.setStyle("-fx-text-fill: " + (isPlayingThis ? ACCENT2 : TEXT_SEC) + "; -fx-font-size: 12px;");
 
         StackPane artBox = new StackPane();
@@ -751,23 +813,95 @@ public class HeadSetApp extends Application {
         dur.setAlignment(Pos.CENTER_RIGHT);
         dur.setStyle("-fx-text-fill: " + TEXT_SEC + "; -fx-font-size: 12px;");
 
-        HBox row = new HBox(12, num, artBox, info, dur);
+        HBox row = new HBox(10, dragGrip, num, artBox, info, dur);
         row.setAlignment(Pos.CENTER_LEFT);
-        row.setPadding(new Insets(8, 14, 8, 14));
-        row.setStyle("-fx-background-color: " + (isPlayingThis ? BG_ACTIVE : "transparent") + "; -fx-background-radius: 8; -fx-cursor: hand;");
+        row.setPadding(new Insets(8, 14, 8, 10));
+
+        String baseStyle = "-fx-background-color: " + (isPlayingThis ? BG_ACTIVE : "transparent")
+                + "; -fx-background-radius: 8; -fx-border-color: transparent; -fx-border-width: 2 0 2 0; -fx-cursor: hand;";
+        String hoverStyle = "-fx-background-color: " + BG_HOVER
+                + "; -fx-background-radius: 8; -fx-border-color: transparent; -fx-border-width: 2 0 2 0; -fx-cursor: hand;";
+        row.setStyle(baseStyle);
 
         row.setOnMouseEntered(e -> {
             if (library.indexOf(t) != currentIdx) {
-                row.setStyle("-fx-background-color: " + BG_HOVER + "; -fx-background-radius: 8; -fx-cursor: hand;");
+                row.setStyle(hoverStyle);
             }
+            dragGrip.setStyle("-fx-text-fill: " + ACCENT2 + "; -fx-font-size: 13px; -fx-cursor: open-hand;");
         });
         row.setOnMouseExited(e -> {
             boolean activeNow = (library.indexOf(t) == currentIdx);
-            row.setStyle("-fx-background-color: " + (activeNow ? BG_ACTIVE : "transparent") + "; -fx-background-radius: 8; -fx-cursor: hand;");
+            row.setStyle("-fx-background-color: " + (activeNow ? BG_ACTIVE : "transparent")
+                    + "; -fx-background-radius: 8; -fx-border-color: transparent; -fx-border-width: 2 0 2 0; -fx-cursor: hand;");
+            dragGrip.setStyle("-fx-text-fill: " + TEXT_SEC + "; -fx-font-size: 13px; -fx-cursor: open-hand;");
         });
         row.setOnMouseClicked(e -> {
-            if (realIndex >= 0) playTrack(realIndex);
+            int idx = library.indexOf(t);
+            if (idx >= 0) playTrack(idx);
         });
+
+        // ── Drag-and-Drop Reordering Handlers ──
+        if (draggable) {
+            row.setOnDragDetected(e -> {
+                int srcIdx = library.indexOf(t);
+                if (srcIdx < 0) return;
+
+                Dragboard db = row.startDragAndDrop(TransferMode.MOVE);
+                db.setDragView(row.snapshot(null, null));
+
+                ClipboardContent content = new ClipboardContent();
+                content.put(TRACK_INDEX_FORMAT, srcIdx);
+                db.setContent(content);
+
+                row.setOpacity(0.45);
+                e.consume();
+            });
+
+            row.setOnDragOver(e -> {
+                Dragboard db = e.getDragboard();
+                if (e.getGestureSource() != row && db.hasContent(TRACK_INDEX_FORMAT)) {
+                    e.acceptTransferModes(TransferMode.MOVE);
+
+                    boolean dropAbove = e.getY() < row.getHeight() / 2.0;
+                    String borderColor = dropAbove
+                            ? ACCENT + " transparent transparent transparent"
+                            : "transparent transparent " + ACCENT + " transparent";
+                    row.setStyle("-fx-background-color: " + BG_HOVER
+                            + "; -fx-background-radius: 8; -fx-border-color: " + borderColor
+                            + "; -fx-border-width: 2 0 2 0;");
+                }
+                e.consume();
+            });
+
+            row.setOnDragExited(e -> {
+                boolean activeNow = (library.indexOf(t) == currentIdx);
+                row.setStyle("-fx-background-color: " + (activeNow ? BG_ACTIVE : "transparent")
+                        + "; -fx-background-radius: 8; -fx-border-color: transparent; -fx-border-width: 2 0 2 0; -fx-cursor: hand;");
+                e.consume();
+            });
+
+            row.setOnDragDropped(e -> {
+                Dragboard db = e.getDragboard();
+                boolean success = false;
+                if (db.hasContent(TRACK_INDEX_FORMAT)) {
+                    int fromIdx = (Integer) db.getContent(TRACK_INDEX_FORMAT);
+                    int targetIdx = library.indexOf(t);
+                    if (targetIdx >= 0) {
+                        boolean dropAbove = e.getY() < row.getHeight() / 2.0;
+                        int toIdx = dropAbove ? targetIdx : targetIdx + 1;
+                        moveTrack(fromIdx, toIdx);
+                        success = true;
+                    }
+                }
+                e.setDropCompleted(success);
+                e.consume();
+            });
+
+            row.setOnDragDone(e -> {
+                row.setOpacity(1.0);
+                e.consume();
+            });
+        }
 
         return row;
     }
@@ -776,7 +910,6 @@ public class HeadSetApp extends Application {
     // 5. NOW PLAYING VIEW
     // ═════════════════════════════════════════════════════════════════════════
     private Node buildNowPlayingView() {
-        // Big Vinyl Artwork
         StackPane artStack = new StackPane();
         Circle glow = new Circle(140, Color.web(ACCENT, 0.15));
         Rectangle artBg = new Rectangle(240, 240, Color.web(BG_CARD));
@@ -801,7 +934,6 @@ public class HeadSetApp extends Application {
         VBox titleBox = new VBox(6, lblNowTitle, lblNowArtist);
         titleBox.setAlignment(Pos.CENTER);
 
-        // Quick big controls
         Button btnBigPrev = new Button("⏮");
         btnBigPrev.setStyle("-fx-background-color: transparent; -fx-text-fill: " + TEXT_PRI + "; -fx-font-size: 22px; -fx-cursor: hand;");
         btnBigPrev.setOnAction(e -> playPrev());
@@ -829,7 +961,7 @@ public class HeadSetApp extends Application {
     }
 
     // ═════════════════════════════════════════════════════════════════════════
-    // 6. EQUALIZER VIEW (Bass, Presets, 10 bands, Tempo/Speed)
+    // 6. EQUALIZER VIEW
     // ═════════════════════════════════════════════════════════════════════════
     private Node buildEqualizerView() {
         Label title = new Label("Equalizer & Sound Tuning");
@@ -841,7 +973,6 @@ public class HeadSetApp extends Application {
         VBox header = new VBox(4, title, subtitle);
         header.setPadding(new Insets(24, 28, 16, 28));
 
-        // Presets chips
         HBox presetBar = new HBox(10);
         presetBar.setPadding(new Insets(0, 28, 16, 28));
         String[] presets = {"Flat", "Bass Boost", "Rock", "Pop", "Jazz", "Vocal", "Classical"};
@@ -854,7 +985,6 @@ public class HeadSetApp extends Application {
             presetBar.getChildren().add(b);
         }
 
-        // 10-Band Equalizer Sliders
         HBox bandsBox = new HBox(22);
         bandsBox.setAlignment(Pos.BOTTOM_CENTER);
         bandsBox.setPadding(new Insets(16));
@@ -899,7 +1029,6 @@ public class HeadSetApp extends Application {
         eqCard.getChildren().addAll(eqBg, bandsBox);
         eqCard.setPadding(new Insets(0, 28, 20, 28));
 
-        // Tempo / Speed Slider
         Label lblTempoTitle = new Label("Playback Speed & Tempo");
         lblTempoTitle.setStyle("-fx-font-size: 14px; -fx-font-weight: bold; -fx-text-fill: " + TEXT_PRI + ";");
 
@@ -950,10 +1079,9 @@ public class HeadSetApp extends Application {
     }
 
     // ═════════════════════════════════════════════════════════════════════════
-    // 7. BOTTOM PLAYER BAR (Matching footer in uploaded image)
+    // 7. BOTTOM PLAYER BAR
     // ═════════════════════════════════════════════════════════════════════════
     private HBox buildBottomPlayerBar() {
-        // Track Artwork Thumb
         artThumbStack = new StackPane();
         Rectangle thumbBg = new Rectangle(46, 46, Color.web(BG_CARD));
         thumbBg.setArcWidth(10);
@@ -981,7 +1109,6 @@ public class HeadSetApp extends Application {
         left.setAlignment(Pos.CENTER_LEFT);
         left.setMinWidth(260);
 
-        // Center Controls & Progress
         btnBarShuffle = createIconCtrlButton("⇄", 14, e -> {
             shuffling = !shuffling;
             btnBarShuffle.setStyle(getCtrlBtnStyle(shuffling));
@@ -1001,7 +1128,6 @@ public class HeadSetApp extends Application {
         HBox ctrlButtons = new HBox(12, btnBarShuffle, btnBarPrev, btnBarPlay, btnBarNext, btnBarRepeat);
         ctrlButtons.setAlignment(Pos.CENTER);
 
-        // Progress row
         lblBarTime = new Label("0:00");
         lblBarTime.setStyle("-fx-font-size: 10px; -fx-text-fill: " + TEXT_SEC + ";");
 
@@ -1031,7 +1157,6 @@ public class HeadSetApp extends Application {
         center.setAlignment(Pos.CENTER);
         HBox.setHgrow(center, Priority.ALWAYS);
 
-        // Right side: Volume and "Open player" button (as shown in image)
         Label volIcon = new Label("🔊");
         volIcon.setStyle("-fx-font-size: 12px; -fx-text-fill: " + TEXT_SEC + ";");
 
@@ -1094,7 +1219,6 @@ public class HeadSetApp extends Application {
             player.setVolume(sldBarVol.getValue());
             if (sldTempo != null) player.setRate(sldTempo.getValue());
 
-            // Initialize Audio Equalizer when ready
             player.setOnReady(() -> {
                 Platform.runLater(() -> {
                     AudioEqualizer eq = player.getAudioEqualizer();
@@ -1111,11 +1235,10 @@ public class HeadSetApp extends Application {
                     track.durationStr = formatDuration(total);
                     lblBarDuration.setText(track.durationStr);
                     refreshHomeTracks();
-                    refreshLibraryView();
+                    if (!isSearchFiltered) refreshLibraryView();
                 });
             });
 
-            // Metadata extraction (Title, Artist, Album Art)
             media.getMetadata().addListener((MapChangeListener<String, Object>) change -> {
                 if (!change.wasAdded()) return;
                 Platform.runLater(() -> {
@@ -1140,7 +1263,6 @@ public class HeadSetApp extends Application {
                 });
             });
 
-            // Position updater
             player.currentTimeProperty().addListener((obs, oldV, curTime) -> {
                 Platform.runLater(() -> {
                     if (!isDraggingSeek) {
@@ -1168,7 +1290,7 @@ public class HeadSetApp extends Application {
             updateTrackUI(track);
             btnBarPlay.setText("⏸");
             refreshHomeTracks();
-            refreshLibraryView();
+            if (!isSearchFiltered) refreshLibraryView();
 
         } catch (Exception ex) {
             System.err.println("Error playing audio: " + ex.getMessage());
@@ -1241,6 +1363,7 @@ public class HeadSetApp extends Application {
                 if (firstAdded < 0) firstAdded = library.size() - 1;
             }
         }
+        saveLibraryState();
         refreshHomeTracks();
         refreshLibraryView();
         if (firstAdded >= 0) {
@@ -1259,15 +1382,25 @@ public class HeadSetApp extends Application {
 
     private void scanDirectory(File dir) {
         new Thread(() -> {
+            List<Track> discovered = new ArrayList<>();
             try (Stream<Path> stream = Files.walk(dir.toPath())) {
                 stream.filter(Files::isRegularFile)
                         .filter(p -> p.toString().matches("(?i).*\\.(mp3|m4a|wav|aac|flac|ogg|opus)$"))
-                        .filter(p -> library.stream().noneMatch(t -> t.path.equals(p.toString())))
-                        .forEach(p -> library.add(new Track(p.toFile())));
+                        .forEach(p -> discovered.add(new Track(p.toFile())));
             } catch (Exception ex) {
                 ex.printStackTrace();
             }
             Platform.runLater(() -> {
+                boolean changed = false;
+                for (Track t : discovered) {
+                    if (library.stream().noneMatch(existing -> existing.path.equals(t.path))) {
+                        library.add(t);
+                        changed = true;
+                    }
+                }
+                if (changed) {
+                    saveLibraryState();
+                }
                 refreshHomeTracks();
                 refreshLibraryView();
             });
@@ -1279,6 +1412,7 @@ public class HeadSetApp extends Application {
             refreshLibraryView();
             return;
         }
+        isSearchFiltered = true;
         String q = query.toLowerCase();
         if (libTracksBox != null) {
             libTracksBox.getChildren().clear();
@@ -1286,7 +1420,8 @@ public class HeadSetApp extends Application {
                     .filter(t -> t.title.toLowerCase().contains(q) || t.artist.toLowerCase().contains(q))
                     .toList();
             for (int i = 0; i < matched.size(); i++) {
-                libTracksBox.getChildren().add(createTrackRow(i, matched.get(i)));
+                // Disable drag reordering while viewing a filtered subset
+                libTracksBox.getChildren().add(createTrackRow(i, matched.get(i), false));
             }
         }
     }
@@ -1298,7 +1433,7 @@ public class HeadSetApp extends Application {
     }
 
     // ═════════════════════════════════════════════════════════════════════════
-    // 10. SYSTEM TRAY (Runs as background widget / mini icon)
+    // 10. SYSTEM TRAY
     // ═════════════════════════════════════════════════════════════════════════
     private void installSystemTray(Stage stage) {
         if (!java.awt.SystemTray.isSupported()) return;
@@ -1329,6 +1464,7 @@ public class HeadSetApp extends Application {
             }));
             itemPlay.addActionListener(e -> Platform.runLater(this::togglePlay));
             itemExit.addActionListener(e -> {
+                saveLibraryState();
                 Platform.exit();
                 System.exit(0);
             });
@@ -1352,6 +1488,7 @@ public class HeadSetApp extends Application {
 
     @Override
     public void stop() {
+        saveLibraryState();
         if (player != null) player.dispose();
         System.exit(0);
     }
