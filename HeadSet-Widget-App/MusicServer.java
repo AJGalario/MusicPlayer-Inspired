@@ -244,7 +244,7 @@ public class MusicServer {
                 if (java.nio.file.Files.isRegularFile(java.nio.file.Path.of(location))) {
                     try {
                         new ProcessBuilder(location,
-                                "--app=" + url,
+                                "--app=" + url + (url.contains("?") ? "&" : "?") + "widget=1",
                                 "--user-data-dir=" + profileDir,
                                 "--window-size=420,640",
                                 "--window-position=80,60").start();
@@ -281,34 +281,42 @@ public class MusicServer {
                   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
                   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
                   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
-                  public static void Strip() {
+                  public static bool Strip() {
+                    bool found = false;
                     EnumWindows((h, l) => {
                       if (!IsWindowVisible(h)) return true;
                       var sb = new StringBuilder(512);
                       GetWindowText(h, sb, sb.Capacity);
                       if (sb.ToString().IndexOf("HeadSet", StringComparison.OrdinalIgnoreCase) < 0) return true;
+                      found = true;
                       RECT r;
                       if (IsZoomed(h)) {
                         ShowWindow(h, 9);
                         SetWindowPos(h, IntPtr.Zero, 80, 60, 420, 640, 4 | 32);
-                      } else if (GetWindowRect(h, out r) && ((r.Right - r.Left) > 520 || (r.Bottom - r.Top) > 720)) {
-                        SetWindowPos(h, IntPtr.Zero, 80, 60, 420, 640, 4 | 32);
+                      } else if (GetWindowRect(h, out r) && ((r.Right - r.Left) > 460 || (r.Bottom - r.Top) > 680)) {
+                        SetWindowPos(h, IntPtr.Zero, r.Left, r.Top, 420, 640, 4 | 32);
                       }
                       int style = GetWindowLong(h, -16);
-                      int next = style & ~0x00010000;
+                      int next = style & ~0x00010000 & ~0x00020000 & ~0x00040000;
                       if (next != style) {
                         SetWindowLong(h, -16, next);
                         SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0, 1 | 2 | 4 | 16 | 32);
                       }
                       return true;
                     }, IntPtr.Zero);
+                    return found;
                   }
                 }
                 '@
                 Add-Type -TypeDefinition $code -ErrorAction SilentlyContinue
-                for ($i = 0; $i -lt 24; $i++) {
-                  try { [HeadSetWin]::Strip() } catch {}
-                  Start-Sleep -Milliseconds 400
+                $seen = $false
+                for ($i = 0; $i -lt 40; $i++) {
+                  try { if ([HeadSetWin]::Strip()) { $seen = $true; break } } catch {}
+                  Start-Sleep -Milliseconds 250
+                }
+                while ($seen) {
+                  Start-Sleep -Milliseconds 300
+                  try { if (-not [HeadSetWin]::Strip()) { break } } catch { break }
                 }
                 """;
         try {
