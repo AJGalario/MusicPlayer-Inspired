@@ -61,6 +61,9 @@ public class HeadSetApp extends Application {
     private boolean resizeLeft, resizeRight, resizeTop, resizeBottom;
     private double startMouseX, startMouseY, startX, startY, startW, startH;
 
+    private double prevVolume = 0.8;
+    private boolean muted = false;
+
     // ── Persistence & Drag-and-Drop Constants ─────────────────────────────────
     private static final Path ORDER_FILE = Path.of(System.getProperty("user.home"), ".headset", "library_order.txt");
     private static final DataFormat TRACK_INDEX_FORMAT = new DataFormat("application/x-headset-track-index");
@@ -1109,6 +1112,49 @@ public class HeadSetApp extends Application {
         left.setAlignment(Pos.CENTER_LEFT);
         left.setMinWidth(260);
 
+                Button btnMute = new Button("🔊");
+        btnMute.setStyle("-fx-background-color: transparent; -fx-text-fill: " + TEXT_SEC + "; -fx-font-size: 13px; -fx-cursor: hand; -fx-padding: 2 4;");
+
+        sldBarVol = new Slider(0, 1, 0.8);
+        sldBarVol.setPrefWidth(85);
+        sldBarVol.setStyle("-fx-base: " + ACCENT + "; -fx-accent: " + ACCENT + ";");
+
+        Runnable syncMuteUi = () -> {
+            boolean isMutedNow = muted || sldBarVol.getValue() <= 0.001;
+            btnMute.setText(isMutedNow ? "🔇" : "🔊");
+            btnMute.setStyle("-fx-background-color: transparent; -fx-text-fill: " + (isMutedNow ? ACCENT2 : TEXT_SEC) + "; -fx-font-size: 13px; -fx-cursor: hand; -fx-padding: 2 4;");
+            if (player != null) {
+                player.setMute(isMutedNow);
+            }
+        };
+
+        btnMute.setOnAction(e -> {
+            if (!muted && sldBarVol.getValue() > 0.001) {
+                prevVolume = sldBarVol.getValue();
+                muted = true;
+                sldBarVol.setValue(0);
+            } else {
+                muted = false;
+                double restore = prevVolume > 0.001 ? prevVolume : 0.8;
+                sldBarVol.setValue(restore);
+            }
+            syncMuteUi.run();
+        });
+
+        sldBarVol.valueProperty().addListener((obs, o, nv) -> {
+            double v = nv.doubleValue();
+            if (v > 0.001) {
+                prevVolume = v;
+                muted = false;
+            } else {
+                muted = true;
+            }
+            if (player != null) {
+                player.setVolume(v);
+            }
+            syncMuteUi.run();
+        });
+
         btnBarShuffle = createIconCtrlButton("⇄", 14, e -> {
             shuffling = !shuffling;
             btnBarShuffle.setStyle(getCtrlBtnStyle(shuffling));
@@ -1171,7 +1217,7 @@ public class HeadSetApp extends Application {
         btnOpenPlayer.setStyle("-fx-background-color: " + BG_CARD + "; -fx-text-fill: " + TEXT_PRI + "; -fx-border-color: " + BORDER_C + "; -fx-border-radius: 8; -fx-background-radius: 8; -fx-padding: 6 12; -fx-font-size: 11px; -fx-cursor: hand;");
         btnOpenPlayer.setOnAction(e -> switchView(viewNowPlaying, btnNavNow));
 
-        HBox right = new HBox(12, volIcon, sldBarVol, btnOpenPlayer);
+        HBox right = new HBox(12, btnMute, sldBarVol, btnOpenPlayer);
         right.setAlignment(Pos.CENTER_RIGHT);
         right.setMinWidth(220);
 
@@ -1217,6 +1263,7 @@ public class HeadSetApp extends Application {
             Media media = new Media(new File(track.path).toURI().toString());
             player = new MediaPlayer(media);
             player.setVolume(sldBarVol.getValue());
+            player.setMute(muted || sldBarVol.getValue() <= 0.001);
             if (sldTempo != null) player.setRate(sldTempo.getValue());
 
             player.setOnReady(() -> {
