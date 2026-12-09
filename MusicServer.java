@@ -115,65 +115,71 @@ public class MusicServer {
         // ---- Single-instance lock + port discovery ----
         // The lock file stores the port the running instance is on.
         Path lockFile = root.resolve(".headset.lock");
+        Path startupLockFile = root.resolve(".headset.startup.lock");
         int port = args.length > 0 ? Integer.parseInt(args[0]) : 8080;
 
-        // Check if another instance is already running by trying to read the lock file
-        if (Files.exists(lockFile)) {
-            try {
-                String stored = Files.readString(lockFile).trim();
-                int runningPort = Integer.parseInt(stored);
-                // Try to connect — if it succeeds, just open the browser and exit
-                try (ServerSocket probe = new ServerSocket()) {
-                    probe.setReuseAddress(false);
-                    probe.bind(new InetSocketAddress(runningPort), 1);
-                    // Bind succeeded → old process is dead, ignore the lock
+        try (FileChannel startupCh = FileChannel.open(startupLockFile,
+                StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+             FileLock startupGuard = startupCh.lock()) {
+
+            // Check if another instance is already running by trying to read the lock file
+            if (Files.exists(lockFile)) {
+                try {
+                    String stored = Files.readString(lockFile).trim();
+                    int runningPort = Integer.parseInt(stored);
+                    // Try to connect — if it succeeds, just focus/open the browser and exit
+                    try (ServerSocket probe = new ServerSocket()) {
+                        probe.setReuseAddress(false);
+                        probe.bind(new InetSocketAddress(runningPort), 1);
+                        // Bind succeeded → old process is dead, ignore the lock
+                        Files.deleteIfExists(lockFile);
+                    } catch (IOException alreadyBound) {
+                        System.out.println("HeadSet is already running on port " + runningPort + " — focusing window.");
+                        launchUi("http://localhost:" + runningPort);
+                        return;   // <-- exit this new instance cleanly
+                    }
+                } catch (Exception ignoredLockParseError) {
                     Files.deleteIfExists(lockFile);
-                } catch (IOException alreadyBound) {
-                    System.out.println("HeadSet is already running on port " + runningPort + " — opening browser.");
-                    launchUi("http://localhost:" + runningPort);
-                    return;   // <-- exit this new instance cleanly
                 }
-            } catch (Exception ignoredLockParseError) {
-                Files.deleteIfExists(lockFile);
             }
+
+            // ---- Find a free port (8080, 8081, … 8099) ----
+            int actualPort = findFreePort(port, port + 20);
+            if (actualPort < 0) {
+                System.err.println("No free port found in range " + port + "-" + (port + 20));
+                System.exit(1);
+            }
+
+            // Write lock file so the next launch can re-use our port
+            Files.writeString(lockFile, String.valueOf(actualPort),
+                    StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+            // Delete lock on clean exit
+            lockFile.toFile().deleteOnExit();
+
+            // ---- Start HTTP server ----
+            HttpServer server = HttpServer.create(new InetSocketAddress(actualPort), 0);
+            server.createContext("/api/tracks",       safe(MusicServer::tracks));
+            server.createContext("/api/upload",       MusicServer::upload);
+            server.createContext("/api/open-desktop", safe(MusicServer::openDesktop));
+            server.createContext("/audio/",           safe(MusicServer::audio));
+            server.createContext("/cover/",           safe(MusicServer::cover));
+            server.createContext("/",                 safe(MusicServer::staticFile));
+            server.setExecutor(Executors.newFixedThreadPool(8));
+            server.start();
+
+            System.out.println("HeadSet Player running");
+            System.out.println("  Music folder : " + musicDir);
+            System.out.println("  Web files    : " + publicDir
+                    + (Files.isRegularFile(publicDir.resolve("index.html")) ? "" : "   <-- index.html NOT FOUND"));
+            System.out.println("  This device  : http://localhost:" + actualPort);
+            for (String ip : lanAddresses()) System.out.println("  Phone/other  : http://" + ip + ":" + actualPort);
+
+            // ---- System tray icon (lets user quit cleanly) ----
+            installTrayIcon(server, lockFile, actualPort);
+
+            // ---- Open browser ----
+            launchUi("http://localhost:" + actualPort);
         }
-
-        // ---- Find a free port (8080, 8081, … 8099) ----
-        int actualPort = findFreePort(port, port + 20);
-        if (actualPort < 0) {
-            System.err.println("No free port found in range " + port + "-" + (port + 20));
-            System.exit(1);
-        }
-
-        // Write lock file so the next launch can re-use our port
-        Files.writeString(lockFile, String.valueOf(actualPort),
-                StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
-        // Delete lock on clean exit
-        lockFile.toFile().deleteOnExit();
-
-        // ---- Start HTTP server ----
-        HttpServer server = HttpServer.create(new InetSocketAddress(actualPort), 0);
-        server.createContext("/api/tracks",       safe(MusicServer::tracks));
-        server.createContext("/api/upload",       MusicServer::upload);
-        server.createContext("/api/open-desktop", safe(MusicServer::openDesktop));
-        server.createContext("/audio/",           safe(MusicServer::audio));
-        server.createContext("/cover/",           safe(MusicServer::cover));
-        server.createContext("/",                 safe(MusicServer::staticFile));
-        server.setExecutor(Executors.newFixedThreadPool(8));
-        server.start();
-
-        System.out.println("HeadSet Player running");
-        System.out.println("  Music folder : " + musicDir);
-        System.out.println("  Web files    : " + publicDir
-                + (Files.isRegularFile(publicDir.resolve("index.html")) ? "" : "   <-- index.html NOT FOUND"));
-        System.out.println("  This device  : http://localhost:" + actualPort);
-        for (String ip : lanAddresses()) System.out.println("  Phone/other  : http://" + ip + ":" + actualPort);
-
-        // ---- System tray icon (lets user quit cleanly) ----
-        installTrayIcon(server, lockFile, actualPort);
-
-        // ---- Open browser ----
-        launchUi("http://localhost:" + actualPort);
     }
 
     /**
