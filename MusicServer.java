@@ -155,6 +155,7 @@ public class MusicServer {
         HttpServer server = HttpServer.create(new InetSocketAddress(actualPort), 0);
         server.createContext("/api/tracks",       safe(MusicServer::tracks));
         server.createContext("/api/upload",       MusicServer::upload);
+        server.createContext("/api/delete",       MusicServer::deleteTrack);
         server.createContext("/api/open-desktop", safe(MusicServer::openDesktop));
         server.createContext("/audio/",           safe(MusicServer::audio));
         server.createContext("/cover/",           safe(MusicServer::cover));
@@ -502,6 +503,51 @@ public class MusicServer {
                     + ",\"cover\":" + identified.cover()
                     + ",\"addedAt\":" + identified.addedAt() + "}").getBytes(StandardCharsets.UTF_8);
             send(ex, 200, MIME.get("json"), resp);
+        } catch (Exception e) {
+            e.printStackTrace();
+            try { send(ex, 500, MIME.get("json"), "{\"error\":\"server error\"}".getBytes(StandardCharsets.UTF_8)); } catch (IOException ignored) {}
+        } finally {
+            ex.close();
+        }
+    }
+
+    static void deleteTrack(HttpExchange ex) throws IOException {
+        addCors(ex);
+        if ("OPTIONS".equals(ex.getRequestMethod())) { ex.sendResponseHeaders(204, -1); ex.close(); return; }
+        if (!"POST".equals(ex.getRequestMethod()) && !"DELETE".equals(ex.getRequestMethod())) {
+            ex.getResponseHeaders().set("Allow", "POST, DELETE, OPTIONS");
+            ex.sendResponseHeaders(405, -1); ex.close(); return;
+        }
+        try {
+            String query = ex.getRequestURI().getRawQuery();
+            String id = null;
+            if (query != null) {
+                for (String part : query.split("&")) {
+                    int eq = part.indexOf('=');
+                    if (eq > 0 && "id".equals(part.substring(0, eq))) {
+                        id = URLDecoder.decode(part.substring(eq + 1), StandardCharsets.UTF_8);
+                        break;
+                    }
+                }
+            }
+            if (id == null || id.isBlank()) id = ex.getRequestHeaders().getFirst("X-Track-Id");
+            Path file = id == null ? null : resolve(id);
+            if (file == null) {
+                send(ex, 404, MIME.get("json"), "{\"error\":\"Track not found\"}".getBytes(StandardCharsets.UTF_8));
+                return;
+            }
+
+            Files.deleteIfExists(file);
+            String rel = musicDir.relativize(file).toString().replace('\\', '/');
+            ensureMetaLoaded();
+            if (metaCache.remove(rel) != null) saveMetaCache();
+            for (String e : IMAGE_EXT) {
+                Files.deleteIfExists(coverCacheDir().resolve(id + "." + e));
+            }
+            trackCache = null;
+            trackCacheKey = Long.MIN_VALUE;
+
+            send(ex, 200, MIME.get("json"), "{\"ok\":true}".getBytes(StandardCharsets.UTF_8));
         } catch (Exception e) {
             e.printStackTrace();
             try { send(ex, 500, MIME.get("json"), "{\"error\":\"server error\"}".getBytes(StandardCharsets.UTF_8)); } catch (IOException ignored) {}

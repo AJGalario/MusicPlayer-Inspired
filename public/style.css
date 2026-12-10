@@ -24,3 +24,19 @@
 .sort-select{background:#292738;color:#f6f4ff;border:1px solid rgba(255,255,255,.09);border-radius:10px;padding:6px 10px;font-size:11px;outline:0;cursor:pointer;flex:1;max-width:230px}
 .sort-select:focus-visible{outline:2px solid #d8c4ff;outline-offset:2px}
 .sort-select option{background:#1f1d2c;color:#f6f4ff}
+.song-row{display:flex;align-items:center;gap:4px}
+.song-row .song-button{flex:1;min-width:0}
+.song-remove{width:30px;height:30px;flex-shrink:0;border-radius:8px;display:grid;place-items:center;color:#8e86a2;transition:color .15s,background .15s}
+.song-remove:hover{color:#ff8b96;background:rgba(255,110,125,.12)}
+.song-remove svg{width:15px;height:15px}
+.modal-backdrop{position:absolute;inset:0;z-index:20;background:rgba(8,8,14,.74);backdrop-filter:blur(6px);display:grid;place-items:center;padding:20px}
+.modal-card{width:100%;max-width:300px;background:linear-gradient(155deg,#252236,#171622);border:1px solid rgba(255,255,255,.12);border-radius:18px;padding:20px 18px 16px;text-align:center;box-shadow:0 18px 45px rgba(0,0,0,.55)}
+.modal-icon{width:36px;height:36px;margin:0 auto 10px;border-radius:50%;background:rgba(255,123,137,.16);border:1px solid rgba(255,123,137,.4);color:#ff8b96;font-weight:800;font-size:17px;display:grid;place-items:center}
+.modal-card h3{margin:0 0 6px;font-size:15px;color:#f6f4ff}
+.modal-card p{margin:0 0 16px;font-size:11px;line-height:1.45;color:#a8a1bb}
+.modal-actions{display:flex;gap:8px}
+.modal-btn{flex:1;height:36px;border-radius:10px;font-size:12px;font-weight:700}
+.modal-btn.cancel{background:rgba(255,255,255,.07);color:#d7d2e8;border:1px solid rgba(255,255,255,.08)}
+.modal-btn.cancel:hover{background:rgba(255,255,255,.12)}
+.modal-btn.danger{background:#ff6b7a;color:#23090d}
+.modal-btn.danger:hover{background:#ff8390}
