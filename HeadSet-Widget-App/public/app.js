@@ -225,13 +225,19 @@
     tracks.forEach((t,i)=>{
       if(q&&!`${t.title} ${t.artist} ${t.albumArtist||''} ${t.album||''}`.toLowerCase().includes(q))return;
       visible++;
-      const li=document.createElement('li'), b=document.createElement('button');b.className='song-button'+(i===current?' active':'');b.type='button';
+      const li=document.createElement('li'); li.className='song-row';
+      const b=document.createElement('button');b.className='song-button'+(i===current?' active':'');b.type='button';
       const art=document.createElement('span');art.className='mini-art';
       const cover=getCover(t);
       if(cover){const img=document.createElement('img');img.src=cover;img.alt='';img.onerror=()=>{img.remove();art.textContent='♫';};art.append(img);}else art.textContent='♫';
       const meta=document.createElement('span');meta.className='list-meta';const title=document.createElement('strong');title.textContent=t.title||'Untitled';const artist=document.createElement('small');artist.textContent=formatArtistLine(t);meta.append(title,artist);
       const arrow=document.createElement('span');arrow.className='song-arrow';arrow.textContent=i===current?'●':'▶';
-      b.append(art,meta,arrow);b.addEventListener('click',()=>{setTrack(i,true);panel(null);});li.append(b);ui.songs.append(li);
+      b.append(art,meta,arrow);b.addEventListener('click',()=>{setTrack(i,true);panel(null);});
+      const del=document.createElement('button');del.className='song-remove';del.type='button';
+      del.title='Remove song';del.setAttribute('aria-label','Remove '+(t.title||'song'));
+      del.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>';
+      del.addEventListener('click',e=>{e.stopPropagation();askRemoveTrack(t);});
+      li.append(b,del);ui.songs.append(li);
     });
     ui.empty.hidden=visible>0;
     ui.empty.querySelector('strong').textContent=tracks.length&&q?'No matching songs':'No tracks here yet';
@@ -254,6 +260,7 @@
       switch(sortMode){
         case 'name-desc':   r = cmpText(a.title, b.title, true); break;
         case 'date-desc':   r = (b.addedAt || 0) - (a.addedAt || 0); break;
+        case 'date-asc':    r = (a.addedAt || 0) - (b.addedAt || 0); break;
         case 'artist-asc':  r = cmpText(a.artist || a.albumArtist, b.artist || b.albumArtist, false); break;
         case 'artist-desc': r = cmpText(a.artist || a.albumArtist, b.artist || b.albumArtist, true); break;
         case 'album-asc':   r = cmpText(a.album, b.album, false); break;
@@ -309,8 +316,100 @@
           tx.onerror = () => rej(tx.error);
         });
       }catch{}
+    },
+    async remove(id){
+      try{
+        const db = await this.open();
+        await new Promise((res, rej) => {
+          const tx = db.transaction('tracks', 'readwrite');
+          tx.objectStore('tracks').delete(id);
+          tx.oncomplete = () => res();
+          tx.onerror = () => rej(tx.error);
+        });
+      }catch{}
     }
   };
+
+  function confirmRemoveDialog(track){
+    return new Promise(resolve => {
+      const modal = $('confirmModal');
+      const titleEl = $('confirmTitle');
+      const bodyEl = $('confirmBody');
+      const okBtn = $('confirmOk');
+      const cancelBtn = $('confirmCancel');
+      if(!modal || !okBtn || !cancelBtn){ resolve(window.confirm(`Remove "${track.title || 'this song'}"?`)); return; }
+      titleEl.textContent = `Remove "${track.title || 'this song'}"?`;
+      bodyEl.textContent = track.local
+        ? 'This will remove the song from your HeadSet library.'
+        : 'This will permanently delete the audio file from your music folder.';
+      modal.hidden = false;
+      cancelBtn.focus();
+      const cleanup = result => {
+        modal.hidden = true;
+        okBtn.removeEventListener('click', onOk);
+        cancelBtn.removeEventListener('click', onCancel);
+        modal.removeEventListener('click', onBackdrop);
+        document.removeEventListener('keydown', onKey);
+        resolve(result);
+      };
+      const onOk = () => cleanup(true);
+      const onCancel = () => cleanup(false);
+      const onBackdrop = e => { if(e.target === modal) cleanup(false); };
+      const onKey = e => { if(e.key === 'Escape'){ e.stopPropagation(); cleanup(false); } };
+      okBtn.addEventListener('click', onOk);
+      cancelBtn.addEventListener('click', onCancel);
+      modal.addEventListener('click', onBackdrop);
+      document.addEventListener('keydown', onKey);
+    });
+  }
+
+  async function askRemoveTrack(track){
+    if(!track) return;
+    const confirmed = await confirmRemoveDialog(track);
+    if(!confirmed) return;
+
+    if(!isStandalone && !track.local){
+      try{
+        const res = await fetch('/api/delete?id=' + encodeURIComponent(track.id), {method:'POST'});
+        if(!res.ok) throw Error('Delete failed');
+      }catch{
+        toast('Could not remove song from server');
+        return;
+      }
+    } else if(isStandalone){
+      await localDb.remove(track.id);
+    }
+
+    const wasCurrent = current >= 0 && tracks[current] && tracks[current].id === track.id;
+    const wasPlaying = wasCurrent && !audio.paused;
+    const idx = tracks.findIndex(t => t.id === track.id);
+    if(idx >= 0) tracks.splice(idx, 1);
+
+    if(wasCurrent){
+      audio.pause();
+      if(tracks.length){
+        const nextIdx = Math.min(idx, tracks.length - 1);
+        setTrack(nextIdx, wasPlaying);
+      } else {
+        current = -1;
+        audio.removeAttribute('src');
+        audio.load();
+        ui.title.textContent = 'Your music, your space.';
+        ui.artist.textContent = 'Pick a song to begin';
+        ui.label.textContent = 'READY TO PLAY';
+        ui.cover.hidden = true;
+        ui.fallback.hidden = false;
+        ui.seek.value = 0; paint(ui.seek);
+        ui.elapsed.textContent = '0:00'; ui.duration.textContent = '0:00';
+      }
+    } else if(current > idx && idx >= 0){
+      current--;
+    }
+
+    rebuildOrder();
+    renderList();
+    toast(`Removed: ${track.title || 'song'}`);
+  }
 
   function parseId3FromBuffer(buf){
     const u = new Uint8Array(buf);
