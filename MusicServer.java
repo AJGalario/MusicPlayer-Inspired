@@ -115,71 +115,65 @@ public class MusicServer {
         // ---- Single-instance lock + port discovery ----
         // The lock file stores the port the running instance is on.
         Path lockFile = root.resolve(".headset.lock");
-        Path startupLockFile = root.resolve(".headset.startup.lock");
         int port = args.length > 0 ? Integer.parseInt(args[0]) : 8080;
 
-        try (FileChannel startupCh = FileChannel.open(startupLockFile,
-                StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-             FileLock startupGuard = startupCh.lock()) {
-
-            // Check if another instance is already running by trying to read the lock file
-            if (Files.exists(lockFile)) {
-                try {
-                    String stored = Files.readString(lockFile).trim();
-                    int runningPort = Integer.parseInt(stored);
-                    // Try to connect — if it succeeds, just focus/open the browser and exit
-                    try (ServerSocket probe = new ServerSocket()) {
-                        probe.setReuseAddress(false);
-                        probe.bind(new InetSocketAddress(runningPort), 1);
-                        // Bind succeeded → old process is dead, ignore the lock
-                        Files.deleteIfExists(lockFile);
-                    } catch (IOException alreadyBound) {
-                        System.out.println("HeadSet is already running on port " + runningPort + " — focusing window.");
-                        launchUi("http://localhost:" + runningPort);
-                        return;   // <-- exit this new instance cleanly
-                    }
-                } catch (Exception ignoredLockParseError) {
+        // Check if another instance is already running by trying to read the lock file
+        if (Files.exists(lockFile)) {
+            try {
+                String stored = Files.readString(lockFile).trim();
+                int runningPort = Integer.parseInt(stored);
+                // Try to connect — if it succeeds, just open the browser and exit
+                try (ServerSocket probe = new ServerSocket()) {
+                    probe.setReuseAddress(false);
+                    probe.bind(new InetSocketAddress(runningPort), 1);
+                    // Bind succeeded → old process is dead, ignore the lock
                     Files.deleteIfExists(lockFile);
+                } catch (IOException alreadyBound) {
+                    System.out.println("HeadSet is already running on port " + runningPort + " — opening browser.");
+                    launchUi("http://localhost:" + runningPort);
+                    return;   // <-- exit this new instance cleanly
                 }
+            } catch (Exception ignoredLockParseError) {
+                Files.deleteIfExists(lockFile);
             }
-
-            // ---- Find a free port (8080, 8081, … 8099) ----
-            int actualPort = findFreePort(port, port + 20);
-            if (actualPort < 0) {
-                System.err.println("No free port found in range " + port + "-" + (port + 20));
-                System.exit(1);
-            }
-
-            // Write lock file so the next launch can re-use our port
-            Files.writeString(lockFile, String.valueOf(actualPort),
-                    StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
-            // Delete lock on clean exit
-            lockFile.toFile().deleteOnExit();
-
-            // ---- Start HTTP server ----
-            HttpServer server = HttpServer.create(new InetSocketAddress(actualPort), 0);
-            server.createContext("/api/tracks",       safe(MusicServer::tracks));
-            server.createContext("/api/upload",       MusicServer::upload);
-            server.createContext("/api/open-desktop", safe(MusicServer::openDesktop));
-            server.createContext("/audio/",           safe(MusicServer::audio));
-            server.createContext("/cover/",           safe(MusicServer::cover));
-            server.createContext("/",                 safe(MusicServer::staticFile));
-            server.setExecutor(Executors.newFixedThreadPool(8));
-            server.start();
-
-            System.out.println("HeadSet Player running");
-            System.out.println("  Music folder : " + musicDir);
-            System.out.println("  Web files    : " + publicDir
-                    + (Files.isRegularFile(publicDir.resolve("index.html")) ? "" : "   <-- index.html NOT FOUND"));
-            System.out.println("  This device  : http://localhost:" + actualPort);
-            for (String ip : lanAddresses()) System.out.println("  Phone/other  : http://" + ip + ":" + actualPort);
-
-            // ---- System tray icon (lets user quit cleanly) ----
-            installTrayIcon(server, lockFile, actualPort);
-
-            // ---- Open browser ----
-            launchUi("http://localhost:" + actualPort);
         }
+
+        // ---- Find a free port (8080, 8081, … 8099) ----
+        int actualPort = findFreePort(port, port + 20);
+        if (actualPort < 0) {
+            System.err.println("No free port found in range " + port + "-" + (port + 20));
+            System.exit(1);
+        }
+
+        // Write lock file so the next launch can re-use our port
+        Files.writeString(lockFile, String.valueOf(actualPort),
+                StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+        // Delete lock on clean exit
+        lockFile.toFile().deleteOnExit();
+
+        // ---- Start HTTP server ----
+        HttpServer server = HttpServer.create(new InetSocketAddress(actualPort), 0);
+        server.createContext("/api/tracks",       safe(MusicServer::tracks));
+        server.createContext("/api/upload",       MusicServer::upload);
+        server.createContext("/api/open-desktop", safe(MusicServer::openDesktop));
+        server.createContext("/audio/",           safe(MusicServer::audio));
+        server.createContext("/cover/",           safe(MusicServer::cover));
+        server.createContext("/",                 safe(MusicServer::staticFile));
+        server.setExecutor(Executors.newFixedThreadPool(8));
+        server.start();
+
+        System.out.println("HeadSet Player running");
+        System.out.println("  Music folder : " + musicDir);
+        System.out.println("  Web files    : " + publicDir
+                + (Files.isRegularFile(publicDir.resolve("index.html")) ? "" : "   <-- index.html NOT FOUND"));
+        System.out.println("  This device  : http://localhost:" + actualPort);
+        for (String ip : lanAddresses()) System.out.println("  Phone/other  : http://" + ip + ":" + actualPort);
+
+        // ---- System tray icon (lets user quit cleanly) ----
+        installTrayIcon(server, lockFile, actualPort);
+
+        // ---- Open browser ----
+        launchUi("http://localhost:" + actualPort);
     }
 
     /**
@@ -234,7 +228,6 @@ public class MusicServer {
         if (!"1".equals(System.getenv("HEADSET_WIDGET"))) { openBrowser(url); return; }
         String os = System.getProperty("os.name", "").toLowerCase();
         if (os.contains("win")) {
-            if (focusExistingWidgetWindow()) return;
             String[] candidates = {
                 System.getenv("PROGRAMFILES(X86)") + "\\Microsoft\\Edge\\Application\\msedge.exe",
                 System.getenv("PROGRAMFILES") + "\\Microsoft\\Edge\\Application\\msedge.exe",
@@ -265,61 +258,6 @@ public class MusicServer {
         openBrowser(url);
     }
 
-    /** If a HeadSet widget window is already open, bring it to the foreground instead of opening another. */
-    static boolean focusExistingWidgetWindow() {
-        String script = """
-                $code = @'
-                using System;
-                using System.Diagnostics;
-                using System.Text;
-                using System.Runtime.InteropServices;
-                public class HeadSetFocus {
-                  public delegate bool EnumProc(IntPtr h, IntPtr l);
-                  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
-                  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
-                  [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
-                  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
-                  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
-                  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-                  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-                  public static bool Focus() {
-                    IntPtr target = IntPtr.Zero;
-                    EnumWindows((h, l) => {
-                      if (!IsWindowVisible(h)) return true;
-                      var sb = new StringBuilder(512);
-                      GetWindowText(h, sb, sb.Capacity);
-                      if (sb.ToString().IndexOf("HeadSet", StringComparison.OrdinalIgnoreCase) < 0) return true;
-                      uint pid;
-                      GetWindowThreadProcessId(h, out pid);
-                      try {
-                        string p = Process.GetProcessById((int)pid).ProcessName;
-                        if (!p.Equals("msedge", StringComparison.OrdinalIgnoreCase) && !p.Equals("chrome", StringComparison.OrdinalIgnoreCase)) return true;
-                      } catch { return true; }
-                      target = h;
-                      return false;
-                    }, IntPtr.Zero);
-                    if (target == IntPtr.Zero) return false;
-                    if (IsIconic(target)) ShowWindow(target, 9);
-                    SetForegroundWindow(target);
-                    return true;
-                  }
-                }
-                '@
-                Add-Type -TypeDefinition $code -ErrorAction SilentlyContinue
-                if ([HeadSetFocus]::Focus()) { exit 0 } else { exit 1 }
-                """;
-        try {
-            Process p = new ProcessBuilder("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "-")
-                    .redirectErrorStream(true)
-                    .start();
-            p.getOutputStream().write(script.getBytes(StandardCharsets.UTF_8));
-            p.getOutputStream().close();
-            return p.waitFor() == 0;
-        } catch (Exception ignored) {
-            return false;
-        }
-    }
-
     /**
      * The widget opens in an app window. Edge and Chrome still draw a maximize button there,
      * which turns the widget into a full window. This removes that button and restores the
@@ -329,7 +267,6 @@ public class MusicServer {
         String script = """
                 $code = @'
                 using System;
-                using System.Diagnostics;
                 using System.Text;
                 using System.Runtime.InteropServices;
                 public class HeadSetWin {
@@ -343,7 +280,6 @@ public class MusicServer {
                   [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
                   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
                   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
-                  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
                   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
                   public static bool Strip() {
                     bool found = false;
@@ -352,12 +288,6 @@ public class MusicServer {
                       var sb = new StringBuilder(512);
                       GetWindowText(h, sb, sb.Capacity);
                       if (sb.ToString().IndexOf("HeadSet", StringComparison.OrdinalIgnoreCase) < 0) return true;
-                      uint pid;
-                      GetWindowThreadProcessId(h, out pid);
-                      try {
-                        string p = Process.GetProcessById((int)pid).ProcessName;
-                        if (!p.Equals("msedge", StringComparison.OrdinalIgnoreCase) && !p.Equals("chrome", StringComparison.OrdinalIgnoreCase)) return true;
-                      } catch { return true; }
                       found = true;
                       RECT r;
                       if (IsZoomed(h)) {
