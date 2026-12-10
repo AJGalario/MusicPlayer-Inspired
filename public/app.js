@@ -10,6 +10,7 @@
     shuffle:$('shuffle'), repeat:$('repeat'), repeatOne:$('repeatOne'),
     volume:$('volume'), mute:$('mute'), volumeIcon:$('volumeIcon'), mutedIcon:$('mutedIcon'),
     library:$('libraryPanel'), settings:$('settingsPanel'), songs:$('songs'), search:$('search'),
+    sort:$('sortSelect'),
     fileInput:$('fileInput'), count:$('songCount'), libraryCount:$('libraryCount'),
     empty:$('emptyList'), speed:$('speed'), speedLabel:$('speedLabel'), toast:$('toast'),
     label:$('nowLabel'), add:$('addQuick')
@@ -19,6 +20,7 @@
     write(name, value) {try{localStorage.setItem('hw:' + name, JSON.stringify(value));}catch{}}
   };
   let tracks = [], current = -1, shuffle = settings.read('shuffle',false), repeat = settings.read('repeat',0);
+  let sortMode = settings.read('sort', 'name-asc');
   let playingOrder = [], seeking = false, toastTimer, currentObjectUrls = [], autoRefreshDone = false;
   let audioContext, filters = [];
   const frequencies = [60,250,1000,4000,12000];
@@ -237,6 +239,41 @@
     ui.count.textContent=`${tracks.length} ${tracks.length===1?'song':'songs'}`;
     ui.libraryCount.textContent=tracks.length;
   }
+  function cmpText(a, b, desc){
+    const sa = (a || '').trim(), sb = (b || '').trim();
+    if(!sa && !sb) return 0;
+    if(!sa) return 1;
+    if(!sb) return -1;
+    const r = sa.localeCompare(sb, undefined, {sensitivity:'base', numeric:true});
+    return desc ? -r : r;
+  }
+  function sortTracks(){
+    const activeId = current >= 0 && tracks[current] ? tracks[current].id : null;
+    tracks.sort((a, b) => {
+      let r = 0;
+      switch(sortMode){
+        case 'name-desc':   r = cmpText(a.title, b.title, true); break;
+        case 'date-desc':   r = (b.addedAt || 0) - (a.addedAt || 0); break;
+        case 'artist-asc':  r = cmpText(a.artist || a.albumArtist, b.artist || b.albumArtist, false); break;
+        case 'artist-desc': r = cmpText(a.artist || a.albumArtist, b.artist || b.albumArtist, true); break;
+        case 'album-asc':   r = cmpText(a.album, b.album, false); break;
+        case 'album-desc':  r = cmpText(a.album, b.album, true); break;
+        default:            r = cmpText(a.title, b.title, false); break;
+      }
+      return r !== 0 ? r : cmpText(a.title, b.title, false);
+    });
+    if(activeId) current = tracks.findIndex(t => t.id === activeId);
+    rebuildOrder();
+  }
+  if(ui.sort){
+    ui.sort.value = sortMode;
+    ui.sort.addEventListener('change', () => {
+      sortMode = ui.sort.value;
+      settings.write('sort', sortMode);
+      sortTracks();
+      renderList();
+    });
+  }
   ui.search.addEventListener('input',renderList);
   const localDb = {
     open(){
@@ -403,12 +440,14 @@
           tracks.push({
             id: item.id, title: item.title, artist: item.artist,
             albumArtist: item.albumArtist || '', album: item.album || '',
-            local: true, src, cover: !!coverUrl, coverUrl
+            local: true, src, cover: !!coverUrl, coverUrl,
+            addedAt: item.addedAt || 0
           });
         }
       }
       const local = tracks.filter(t => t.local);
       tracks = [...remote, ...local];
+      sortTracks();
 
       if (targetId) {
         const idx = tracks.findIndex(t => t.id === targetId);
@@ -497,6 +536,7 @@
           currentObjectUrls.push(url);
           const meta = await enrichLocalFile(file);
           const id = 'local:' + Date.now() + '_' + Math.random().toString(36).slice(2);
+          const addedAt = Date.now();
           const localTrack = {
             id,
             title: meta.title,
@@ -506,7 +546,8 @@
             local: true,
             src: url,
             cover: !!meta.coverUrl,
-            coverUrl: meta.coverUrl
+            coverUrl: meta.coverUrl,
+            addedAt
           };
           tracks.push(localTrack);
           if(isStandalone){
@@ -515,6 +556,7 @@
               albumArtist: meta.albumArtist, album: meta.album,
               coverBlob: meta.coverBlob || null,
               coverUrl: (!meta.coverBlob && meta.coverUrl) ? meta.coverUrl : null,
+              addedAt,
               file
             });
           }
