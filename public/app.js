@@ -10,6 +10,7 @@
     shuffle:$('shuffle'), repeat:$('repeat'), repeatOne:$('repeatOne'),
     volume:$('volume'), mute:$('mute'), volumeIcon:$('volumeIcon'), mutedIcon:$('mutedIcon'),
     library:$('libraryPanel'), settings:$('settingsPanel'), songs:$('songs'), search:$('search'),
+    sort:$('sortSelect'),
     fileInput:$('fileInput'), count:$('songCount'), libraryCount:$('libraryCount'),
     empty:$('emptyList'), speed:$('speed'), speedLabel:$('speedLabel'), toast:$('toast'),
     label:$('nowLabel'), add:$('addQuick')
@@ -19,6 +20,7 @@
     write(name, value) {try{localStorage.setItem('hw:' + name, JSON.stringify(value));}catch{}}
   };
   let tracks = [], current = -1, shuffle = settings.read('shuffle',false), repeat = settings.read('repeat',0);
+  let sortMode = settings.read('sort', 'name-asc');
   let playingOrder = [], seeking = false, toastTimer, currentObjectUrls = [], autoRefreshDone = false;
   let audioContext, filters = [];
   const frequencies = [60,250,1000,4000,12000];
@@ -216,124 +218,6 @@
   ui.volumeLabel=$('volumeLabel');ui.volumeLabel.textContent=ui.volume.value+'%';
   ui.volume.addEventListener('input',()=>{audio.volume=+ui.volume.value/100;audio.muted=false;settings.write('volume',+ui.volume.value);ui.volumeLabel.textContent=ui.volume.value+'%';paint(ui.volume);syncMute();});
   ui.mute.addEventListener('click',()=>{audio.muted=!audio.muted;syncMute();});
-  function syncMute(){const muted=audio.muted||audio.volume===0;ui.volume.value=muted?0:Math.round(audio.volume*100);ui.volumeLabel.textContent=ui.volume.value+'%';paint(ui.volume);ui.volumeIcon.toggleAttribute('hidden',muted);ui.mutedIcon.toggleAttribute('hidden',!muted);ui.mute.setAttribute('aria-label',muted?'Unmute':'Mute');}
-
-  let dragFrom = -1;
-  function moveTrack(from, to) {
-    if (from < 0 || to < 0 || from >= tracks.length || to >= tracks.length || from === to) return;
-    const cur = tracks[current];
-    const [moved] = tracks.splice(from, 1);
-    tracks.splice(to, 0, moved);
-    current = cur ? tracks.indexOf(cur) : -1;
-    settings.write('order', tracks.filter(t => !t.local).map(t => t.id));
-    rebuildOrder();
-    renderList();
-  }
-
-  function renderList() {
-    const q = ui.search.value.toLowerCase().trim();
-    ui.songs.textContent = '';
-    let visible = 0;
-
-    tracks.forEach((t, i) => {
-      if (q && !`${t.title} ${t.artist}`.toLowerCase().includes(q)) return;
-      visible++;
-
-      const li = document.createElement('li');
-      const b = document.createElement('button');
-      b.className = 'song-button' + (i === current ? ' active' : '');
-      b.type = 'button';
-
-      const art = document.createElement('span');
-      art.className = 'mini-art';
-      const cover = getCover(t);
-      if (cover) {
-        const img = document.createElement('img');
-        img.src = cover;
-        img.alt = '';
-        img.onerror = () => { img.remove(); art.textContent = '♫'; };
-        art.append(img);
-      } else {
-        art.textContent = '♫';
-      }
-
-      const meta = document.createElement('span');
-      meta.className = 'list-meta';
-      const title = document.createElement('strong');
-      title.textContent = t.title || 'Untitled';
-      const artist = document.createElement('small');
-      artist.textContent = t.artist || (t.local ? 'Local file' : 'Unknown artist');
-      meta.append(title, artist);
-
-      const arrow = document.createElement('span');
-      arrow.className = 'song-arrow';
-      arrow.textContent = i === current ? '●' : '▶';
-
-      b.append(art, meta, arrow);
-      li.append(b);
-      ui.songs.append(li);
-
-      let wasDragged = false;
-
-      if (!q) {
-        li.style.touchAction = 'none';
-        li.addEventListener('pointerdown', e => {
-          if (e.button !== 0) return;
-          const startY = e.clientY;
-          let dragging = false;
-          let targetIdx = i;
-
-          const clearMarkers = () => {
-            ui.songs.querySelectorAll('li').forEach(row => {
-              row.style.borderTop = '';
-              row.style.borderBottom = '';
-              row.style.opacity = '';
-            });
-          };
-
-          const onMove = ev => {
-            if (!dragging && Math.abs(ev.clientY - startY) < 6) return;
-            dragging = true;
-            wasDragged = true;
-            clearMarkers();
-            li.style.opacity = '0.45';
-
-            const rows = Array.from(ui.songs.children);
-            targetIdx = i;
-            for (let r = 0; r < rows.length; r++) {
-              const rect = rows[r].getBoundingClientRect();
-              if (ev.clientY < rect.top + rect.height / 2) {
-                rows[r].style.borderTop = '2px solid var(--accent, #c8b6ff)';
-                targetIdx = r > i ? r - 1 : r;
-                return;
-              }
-            }
-            if (rows.length) {
-              rows[rows.length - 1].style.borderBottom = '2px solid var(--accent, #c8b6ff)';
-              targetIdx = rows.length - 1;
-            }
-          };
-
-          const onUp = () => {
-            window.removeEventListener('pointermove', onMove);
-            window.removeEventListener('pointerup', onUp);
-            clearMarkers();
-            if (dragging) {
-              moveTrack(i, targetIdx);
-              setTimeout(() => { wasDragged = false; }, 0);
-            }
-          };
-
-          window.addEventListener('pointermove', onMove);
-          window.addEventListener('pointerup', onUp);
-        });
-      }
-
-      b.addEventListener('click', () => {
-        if (wasDragged) return;
-        setTrack(i, true);
-        panel(null);
-      });
   function syncMute(){const muted=audio.muted||audio.volume===0;ui.volumeIcon.hidden=muted;ui.mutedIcon.hidden=!muted;ui.mute.setAttribute('aria-label',muted?'Unmute':'Mute');}
   function renderList(){
     const q=ui.search.value.toLowerCase().trim();ui.songs.textContent='';
@@ -349,15 +233,47 @@
       const arrow=document.createElement('span');arrow.className='song-arrow';arrow.textContent=i===current?'●':'▶';
       b.append(art,meta,arrow);b.addEventListener('click',()=>{setTrack(i,true);panel(null);});li.append(b);ui.songs.append(li);
     });
-
-    ui.empty.hidden = visible > 0;
-    ui.empty.querySelector('strong').textContent = tracks.length && q ? 'No matching songs' : 'No tracks here yet';
-    ui.empty.querySelector('span').textContent = tracks.length && q ? 'Try another search term.' : 'Add a music file to start listening.';
-    ui.count.textContent = `${tracks.length} ${tracks.length === 1 ? 'song' : 'songs'}`;
-    ui.libraryCount.textContent = tracks.length;
+    ui.empty.hidden=visible>0;
+    ui.empty.querySelector('strong').textContent=tracks.length&&q?'No matching songs':'No tracks here yet';
+    ui.empty.querySelector('span').textContent=tracks.length&&q?'Try another search term.':'Add a music file to start listening.';
+    ui.count.textContent=`${tracks.length} ${tracks.length===1?'song':'songs'}`;
+    ui.libraryCount.textContent=tracks.length;
   }
-
-
+  function cmpText(a, b, desc){
+    const sa = (a || '').trim(), sb = (b || '').trim();
+    if(!sa && !sb) return 0;
+    if(!sa) return 1;
+    if(!sb) return -1;
+    const r = sa.localeCompare(sb, undefined, {sensitivity:'base', numeric:true});
+    return desc ? -r : r;
+  }
+  function sortTracks(){
+    const activeId = current >= 0 && tracks[current] ? tracks[current].id : null;
+    tracks.sort((a, b) => {
+      let r = 0;
+      switch(sortMode){
+        case 'name-desc':   r = cmpText(a.title, b.title, true); break;
+        case 'date-desc':   r = (b.addedAt || 0) - (a.addedAt || 0); break;
+        case 'artist-asc':  r = cmpText(a.artist || a.albumArtist, b.artist || b.albumArtist, false); break;
+        case 'artist-desc': r = cmpText(a.artist || a.albumArtist, b.artist || b.albumArtist, true); break;
+        case 'album-asc':   r = cmpText(a.album, b.album, false); break;
+        case 'album-desc':  r = cmpText(a.album, b.album, true); break;
+        default:            r = cmpText(a.title, b.title, false); break;
+      }
+      return r !== 0 ? r : cmpText(a.title, b.title, false);
+    });
+    if(activeId) current = tracks.findIndex(t => t.id === activeId);
+    rebuildOrder();
+  }
+  if(ui.sort){
+    ui.sort.value = sortMode;
+    ui.sort.addEventListener('change', () => {
+      sortMode = ui.sort.value;
+      settings.write('sort', sortMode);
+      sortTracks();
+      renderList();
+    });
+  }
   ui.search.addEventListener('input',renderList);
   const localDb = {
     open(){
@@ -524,17 +440,14 @@
           tracks.push({
             id: item.id, title: item.title, artist: item.artist,
             albumArtist: item.albumArtist || '', album: item.album || '',
-            local: true, src, cover: !!coverUrl, coverUrl
+            local: true, src, cover: !!coverUrl, coverUrl,
+            addedAt: item.addedAt || 0
           });
         }
       }
       const local = tracks.filter(t => t.local);
       tracks = [...remote, ...local];
-      const saved = settings.read('order', []);
-      if(saved.length){
-        const rank = new Map(saved.map((id, n) => [id, n]));
-        tracks.sort((a, b) => (rank.has(a.id) ? rank.get(a.id) : 1e9) - (rank.has(b.id) ? rank.get(b.id) : 1e9));
-      }
+      sortTracks();
 
       if (targetId) {
         const idx = tracks.findIndex(t => t.id === targetId);
@@ -623,6 +536,7 @@
           currentObjectUrls.push(url);
           const meta = await enrichLocalFile(file);
           const id = 'local:' + Date.now() + '_' + Math.random().toString(36).slice(2);
+          const addedAt = Date.now();
           const localTrack = {
             id,
             title: meta.title,
@@ -632,7 +546,8 @@
             local: true,
             src: url,
             cover: !!meta.coverUrl,
-            coverUrl: meta.coverUrl
+            coverUrl: meta.coverUrl,
+            addedAt
           };
           tracks.push(localTrack);
           if(isStandalone){
@@ -641,6 +556,7 @@
               albumArtist: meta.albumArtist, album: meta.album,
               coverBlob: meta.coverBlob || null,
               coverUrl: (!meta.coverBlob && meta.coverUrl) ? meta.coverUrl : null,
+              addedAt,
               file
             });
           }

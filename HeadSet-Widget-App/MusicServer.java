@@ -81,7 +81,7 @@ public class MusicServer {
             Map.entry("json", "application/json; charset=utf-8"),
             Map.entry("webmanifest", "application/manifest+json; charset=utf-8"));
 
-    record Track(String id, String title, String artist, String albumArtist, String album, Path file, boolean cover) {}
+    record Track(String id, String title, String artist, String albumArtist, String album, Path file, boolean cover, long addedAt) {}
     record AudioTags(String title, String artist, String albumArtist, String album, byte[] coverBytes, String coverMime) {}
     static final class MetaEntry {
         String title = "";
@@ -428,7 +428,8 @@ public class MusicServer {
               .append(",\"artist\":").append(json(t.artist()))
               .append(",\"albumArtist\":").append(json(t.albumArtist()))
               .append(",\"album\":").append(json(t.album()))
-              .append(",\"cover\":").append(t.cover()).append('}');
+              .append(",\"cover\":").append(t.cover())
+              .append(",\"addedAt\":").append(t.addedAt()).append('}');
         }
         sb.append(']');
         ex.getResponseHeaders().set("Cache-Control", "no-store");
@@ -498,7 +499,8 @@ public class MusicServer {
                     + ",\"artist\":" + json(identified.artist())
                     + ",\"albumArtist\":" + json(identified.albumArtist())
                     + ",\"album\":" + json(identified.album())
-                    + ",\"cover\":" + identified.cover() + "}").getBytes(StandardCharsets.UTF_8);
+                    + ",\"cover\":" + identified.cover()
+                    + ",\"addedAt\":" + identified.addedAt() + "}").getBytes(StandardCharsets.UTF_8);
             send(ex, 200, MIME.get("json"), resp);
         } catch (Exception e) {
             e.printStackTrace();
@@ -709,7 +711,9 @@ public class MusicServer {
                 scheduleLookup(p, rel, id);
             }
         }
-        return new Track(id, title, artist, albumArtist, album, p, hasCover);
+        long addedAt = 0L;
+        try { addedAt = Files.getLastModifiedTime(p).toMillis(); } catch (IOException ignored) {}
+        return new Track(id, title, artist, albumArtist, album, p, hasCover, addedAt);
     }
 
     static String firstNonBlank(String... values) {
