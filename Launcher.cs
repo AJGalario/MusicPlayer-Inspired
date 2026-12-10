@@ -19,6 +19,7 @@ namespace HeadSet
         [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hWnd);
         [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int cmd);
         [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
 
         [STAThread]
         public static void Main(string[] args)
@@ -103,12 +104,21 @@ namespace HeadSet
                 if (!IsWindowVisible(hWnd)) return true;
                 StringBuilder sb = new StringBuilder(512);
                 GetWindowText(hWnd, sb, sb.Capacity);
-                if (sb.ToString().IndexOf("HeadSet", StringComparison.OrdinalIgnoreCase) >= 0)
+                if (sb.ToString().IndexOf("HeadSet", StringComparison.OrdinalIgnoreCase) < 0) return true;
+                uint pid;
+                GetWindowThreadProcessId(hWnd, out pid);
+                try
                 {
-                    target = hWnd;
-                    return false;
+                    string proc = Process.GetProcessById((int)pid).ProcessName;
+                    if (!proc.Equals("msedge", StringComparison.OrdinalIgnoreCase) &&
+                        !proc.Equals("chrome", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
                 }
-                return true;
+                catch { return true; }
+                target = hWnd;
+                return false;
             }, IntPtr.Zero);
 
             if (target == IntPtr.Zero) return false;

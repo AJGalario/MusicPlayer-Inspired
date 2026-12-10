@@ -270,6 +270,7 @@ public class MusicServer {
         String script = """
                 $code = @'
                 using System;
+                using System.Diagnostics;
                 using System.Text;
                 using System.Runtime.InteropServices;
                 public class HeadSetFocus {
@@ -280,17 +281,22 @@ public class MusicServer {
                   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
                   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
                   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+                  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
                   public static bool Focus() {
                     IntPtr target = IntPtr.Zero;
                     EnumWindows((h, l) => {
                       if (!IsWindowVisible(h)) return true;
                       var sb = new StringBuilder(512);
                       GetWindowText(h, sb, sb.Capacity);
-                      if (sb.ToString().IndexOf("HeadSet", StringComparison.OrdinalIgnoreCase) >= 0) {
-                        target = h;
-                        return false;
-                      }
-                      return true;
+                      if (sb.ToString().IndexOf("HeadSet", StringComparison.OrdinalIgnoreCase) < 0) return true;
+                      uint pid;
+                      GetWindowThreadProcessId(h, out pid);
+                      try {
+                        string p = Process.GetProcessById((int)pid).ProcessName;
+                        if (!p.Equals("msedge", StringComparison.OrdinalIgnoreCase) && !p.Equals("chrome", StringComparison.OrdinalIgnoreCase)) return true;
+                      } catch { return true; }
+                      target = h;
+                      return false;
                     }, IntPtr.Zero);
                     if (target == IntPtr.Zero) return false;
                     if (IsIconic(target)) ShowWindow(target, 9);
@@ -323,6 +329,7 @@ public class MusicServer {
         String script = """
                 $code = @'
                 using System;
+                using System.Diagnostics;
                 using System.Text;
                 using System.Runtime.InteropServices;
                 public class HeadSetWin {
@@ -336,6 +343,7 @@ public class MusicServer {
                   [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
                   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
                   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+                  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
                   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
                   public static bool Strip() {
                     bool found = false;
@@ -344,6 +352,12 @@ public class MusicServer {
                       var sb = new StringBuilder(512);
                       GetWindowText(h, sb, sb.Capacity);
                       if (sb.ToString().IndexOf("HeadSet", StringComparison.OrdinalIgnoreCase) < 0) return true;
+                      uint pid;
+                      GetWindowThreadProcessId(h, out pid);
+                      try {
+                        string p = Process.GetProcessById((int)pid).ProcessName;
+                        if (!p.Equals("msedge", StringComparison.OrdinalIgnoreCase) && !p.Equals("chrome", StringComparison.OrdinalIgnoreCase)) return true;
+                      } catch { return true; }
                       found = true;
                       RECT r;
                       if (IsZoomed(h)) {
